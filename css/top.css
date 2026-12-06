@@ -43,7 +43,6 @@
     text-align: center;
     font-size: 22px;
     padding: 45px 45px;
-    background-size: 100% auto;
     background-repeat: no-repeat;
     background-position: center;
     display: block;
@@ -73,12 +72,12 @@
     }
 
     .content {
-        width: 100%;
+        width: 95%;
         margin: 16px;
     }
 
     .sidebar {
-        width: 100%;
+        width: 80%;
         margin: 16px;
     }
 
