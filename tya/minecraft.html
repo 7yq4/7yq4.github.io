@@ -1,0 +1,1838 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>マイクラ風 3D ボクセルサンドボックス</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=DotGothic16&family=Noto+Sans+JP:wght@500;700&display=swap');
+
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #121822;
+      font-family: 'Noto Sans JP', sans-serif;
+    }
+
+    .pixel-font {
+      font-family: 'DotGothic16', 'Noto Sans JP', sans-serif;
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+
+    /* ボクセル風UI枠 */
+    .mc-panel {
+      background: rgba(24, 24, 28, 0.88);
+      border: 2px solid #52525b;
+      box-shadow:
+        inset 2px 2px 0px rgba(255, 255, 255, 0.14),
+        inset -2px -2px 0px rgba(0, 0, 0, 0.65),
+        0 10px 28px rgba(0, 0, 0, 0.55);
+      border-radius: 6px;
+    }
+
+    .mc-slot {
+      background: rgba(39, 39, 45, 0.9);
+      border: 2px solid #52525b;
+      box-shadow:
+        inset 2px 2px 0px rgba(0, 0, 0, 0.55),
+        inset -2px -2px 0px rgba(255, 255, 255, 0.12);
+      border-radius: 4px;
+      transition: transform 0.08s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+    }
+
+    .mc-slot-active {
+      border-color: #facc15 !important;
+      transform: translateY(-3px) scale(1.05);
+      box-shadow:
+        0 0 12px rgba(250, 204, 21, 0.45),
+        inset 2px 2px 0px rgba(255, 255, 255, 0.25),
+        inset -2px -2px 0px rgba(0, 0, 0, 0.5);
+    }
+
+    .mc-slot-selected-inv {
+      border-color: #38bdf8 !important;
+      box-shadow: 0 0 10px rgba(56, 189, 248, 0.55);
+    }
+
+    /* クロスヘア */
+    #crosshair {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      width: 22px;
+      height: 22px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 20;
+    }
+
+    #crosshair::before,
+    #crosshair::after {
+      content: '';
+      position: absolute;
+      background: rgba(255, 255, 255, 0.92);
+      box-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
+    }
+
+    #crosshair::before {
+      top: 50%;
+      left: 2px;
+      right: 2px;
+      height: 2px;
+      transform: translateY(-50%);
+    }
+
+    #crosshair::after {
+      left: 50%;
+      top: 2px;
+      bottom: 2px;
+      width: 2px;
+      transform: translateX(-50%);
+    }
+
+    canvas.block-icon {
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+
+    @keyframes popToast {
+      0% { opacity: 0; transform: translate(-50%, 8px); }
+      15% { opacity: 1; transform: translate(-50%, 0); }
+      85% { opacity: 1; transform: translate(-50%, 0); }
+      100% { opacity: 0; transform: translate(-50%, -6px); }
+    }
+
+    .toast-anim {
+      animation: popToast 1.6s ease forwards;
+    }
+  </style>
+</head>
+<body>
+  <!-- 3D描画キャンバス -->
+  <canvas id="game-canvas"></canvas>
+
+  <!-- 中央クロスヘア -->
+  <div id="crosshair"></div>
+
+  <!-- 水中オーバーレイ -->
+  <div id="underwater-overlay" class="fixed inset-0 pointer-events-none z-10 hidden" style="background: rgba(24, 118, 210, 0.34);"></div>
+
+  <!-- しゃがみインジケータ -->
+  <div id="crouch-badge" class="fixed top-14 left-4 z-20 hidden mc-panel px-3 py-1 text-xs text-amber-300 pixel-font">
+    しゃがみ中 (SHIFT)
+  </div>
+
+  <!-- ダッシュインジケータ -->
+  <div id="sprint-badge" class="fixed top-14 left-36 z-20 hidden mc-panel px-3 py-1 text-xs text-sky-300 pixel-font">
+    ダッシュ中 (CTRL)
+  </div>
+
+  <!-- 右上ステータス＆サウンド切替 -->
+  <div class="fixed top-3 right-3 z-20 flex flex-col items-end gap-2">
+    <div class="mc-panel px-3 py-2 text-xs text-zinc-200 flex items-center gap-3">
+      <div id="pos-readout" class="pixel-font text-emerald-300">X: 0.0 Y: 0.0 Z: 0.0</div>
+      <button id="sound-toggle-btn" type="button" class="px-2 py-1 rounded bg-zinc-700 hover:bg-zinc-600 text-zinc-100 text-xs cursor-pointer border border-zinc-500">
+        🔊 音: ON
+      </button>
+    </div>
+    <div id="target-readout" class="mc-panel px-3 py-1 text-xs text-zinc-300 pixel-font">
+      視線: なし
+    </div>
+  </div>
+
+  <!-- 左上コンパクト操作ガイド -->
+  <div class="fixed top-3 left-3 z-20 mc-panel px-3 py-2 text-xs text-zinc-200 max-w-xs sm:max-w-sm">
+    <div class="font-bold text-amber-300 pixel-font text-sm mb-1 flex items-center justify-between gap-2">
+      <span>操作ガイド</span>
+      <button id="open-inv-btn" type="button" class="px-2 py-0.5 text-xs bg-emerald-700 hover:bg-emerald-600 text-white rounded border border-emerald-400 cursor-pointer">
+        インベントリ (E)
+      </button>
+    </div>
+    <div class="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] text-zinc-300 leading-relaxed">
+      <div><span class="text-white font-bold">WASD</span>: 移動</div>
+      <div><span class="text-white font-bold">Space</span>: ジャンプ</div>
+      <div><span class="text-white font-bold">Shift</span>: しゃがむ</div>
+      <div><span class="text-white font-bold">Ctrl</span>: ダッシュ</div>
+      <div><span class="text-white font-bold">F</span>: ブロック設置</div>
+      <div><span class="text-white font-bold">左クリック</span>: 破壊</div>
+      <div><span class="text-white font-bold">1〜9 / ホイール</span>: ホットバー</div>
+      <div><span class="text-white font-bold">E</span>: インベントリ</div>
+    </div>
+  </div>
+
+  <!-- 通知トースト -->
+  <div id="toast-container" class="fixed top-20 left-1/2 z-30 pointer-events-none"></div>
+
+  <!-- ポインターロック案内 / 再開オーバーレイ -->
+  <div id="lock-overlay" class="fixed inset-0 z-20 flex items-center justify-center bg-black/45 p-4">
+    <div class="mc-panel max-w-md w-full p-6 text-center text-zinc-100">
+      <h1 class="pixel-font text-2xl sm:text-3xl text-emerald-400 mb-2">3D ボクセルサンドボックス</h1>
+      <p class="text-sm text-zinc-300 mb-4 leading-relaxed">
+        画面をクリックして視点操作を開始します。<br/>
+        草原・砂地・池・地下の石や岩盤がある28×28ワールドで自由に建築や採掘を楽しめます！
+      </p>
+      <div class="bg-zinc-900/80 border border-zinc-700 rounded p-3 text-xs text-left text-zinc-300 space-y-1 mb-5">
+        <div>・<strong class="text-amber-300">左クリック</strong>: ブロック破壊（岩盤は破壊不可）</div>
+        <div>・<strong class="text-amber-300">Fキー</strong>: 選択中ブロックを設置（砂は空中で落下、水は通り抜け可能）</div>
+        <div>・<strong class="text-amber-300">Eキー</strong>: インベントリを開いて1〜9のホットバーにブロック割り当て</div>
+        <div>・<strong class="text-sky-300">Shift</strong>: しゃがみ / <strong class="text-sky-300">Ctrl</strong>: ダッシュ</div>
+      </div>
+      <div class="flex flex-col sm:flex-row gap-2 justify-center">
+        <button id="start-play-btn" type="button" class="px-5 py-2.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm cursor-pointer border-2 border-emerald-300 shadow-lg">
+          クリックして遊ぶ
+        </button>
+        <button id="fallback-look-btn" type="button" class="px-4 py-2.5 rounded bg-zinc-700 hover:bg-zinc-600 text-zinc-100 font-bold text-xs cursor-pointer border border-zinc-500">
+          ドラッグ視点モード切替
+        </button>
+      </div>
+      <p id="lock-status-note" class="text-[11px] text-zinc-400 mt-3">
+        ※ ブラウザや埋め込み環境でポインターロックが制限される場合は「ドラッグ視点モード」でも操作できます。
+      </p>
+    </div>
+  </div>
+
+  <!-- インベントリモーダル (Eキー) -->
+  <div id="inventory-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/65 p-3 sm:p-6">
+    <div class="mc-panel max-w-2xl w-full p-4 sm:p-6 text-zinc-100">
+      <div class="flex items-center justify-between border-b border-zinc-700 pb-3 mb-4">
+        <div>
+          <h2 class="pixel-font text-xl sm:text-2xl text-amber-300">インベントリ＆ホットバー設定</h2>
+          <p class="text-xs text-zinc-400 mt-0.5">
+            ブロックを選んで下のホットバー（1〜9）をクリックするか、数字キー（1〜9）を押して割り当てられます。
+          </p>
+        </div>
+        <button id="close-inv-btn" type="button" class="px-3 py-1.5 rounded bg-zinc-700 hover:bg-zinc-600 text-white text-xs font-bold border border-zinc-500 cursor-pointer">
+          閉じる (E / Esc)
+        </button>
+      </div>
+
+      <!-- 全6種類のブロック一覧 -->
+      <div class="mb-5">
+        <div class="text-xs font-bold text-emerald-300 mb-2 pixel-font">ブロック一覧（6種類）</div>
+        <div id="inv-block-palette" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5"></div>
+      </div>
+
+      <!-- ホットバー（1〜9）割り当てスロット -->
+      <div class="mb-4">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-bold text-sky-300 pixel-font">ホットバー（スロット 1〜9）</span>
+          <span id="inv-selected-label" class="text-xs text-amber-300">選択中: 草ブロック</span>
+        </div>
+        <div id="inv-hotbar-grid" class="grid grid-cols-9 gap-1.5 sm:gap-2"></div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-zinc-700 text-xs text-zinc-300">
+        <div id="inv-block-desc" class="text-zinc-300">
+          草ブロック: 緑の芝生と土の層を持つ基本ブロック。
+        </div>
+        <button id="reset-hotbar-btn" type="button" class="px-3 py-1.5 rounded bg-amber-700 hover:bg-amber-600 text-white font-bold cursor-pointer border border-amber-400">
+          初期配置に戻す
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 画面下部ホットバー（1〜9） -->
+  <div class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 w-full max-w-2xl px-2">
+    <div id="hotbar-caption" class="pixel-font text-xs sm:text-sm text-amber-200 bg-black/65 px-3 py-0.5 rounded border border-zinc-700/80">
+      1: 草ブロック
+    </div>
+    <div id="hotbar-container" class="mc-panel p-1.5 grid grid-cols-9 gap-1 sm:gap-1.5 w-full"></div>
+  </div>
+
+  <!-- Three.js 読み込み（CDNフォールバック付き） -->
+  <script>
+    (function loadThreeWithFallback() {
+      const cdnUrls = [
+        'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',
+        'https://unpkg.com/three@0.128.0/build/three.min.js',
+        'https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js'
+      ];
+
+      let index = 0;
+      function tryNext() {
+        if (window.THREE) {
+          initGame();
+          return;
+        }
+        if (index >= cdnUrls.length) {
+          document.body.innerHTML = `
+            <div style="color:#fff;background:#18181b;height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;font-family:sans-serif;">
+              <div>
+                <h2 style="color:#f87171;font-size:20px;margin-bottom:8px;">Three.js の読み込みに失敗しました</h2>
+                <p style="color:#d4d4d8;font-size:14px;">ネットワーク接続を確認してページを再読み込みしてください。</p>
+              </div>
+            </div>`;
+          return;
+        }
+        const script = document.createElement('script');
+        script.src = cdnUrls[index++];
+        script.onload = () => {
+          if (window.THREE) {
+            initGame();
+          } else {
+            tryNext();
+          }
+        };
+        script.onerror = tryNext;
+        document.head.appendChild(script);
+      }
+
+      tryNext();
+    })();
+  </script>
+
+  <script>
+    function initGame() {
+      // =========================================================================
+      // 1. ブロック定義（6種類）
+      // =========================================================================
+      const BLOCK_TYPES = {
+        GRASS: {
+          id: 'GRASS',
+          name: '草ブロック',
+          shortName: '草',
+          solid: true,
+          breakable: true,
+          gravity: false,
+          transparent: false,
+          desc: '表面が緑の芝生になった土ブロック。地形の表層に広がります。'
+        },
+        DIRT: {
+          id: 'DIRT',
+          name: '土',
+          shortName: '土',
+          solid: true,
+          breakable: true,
+          gravity: false,
+          transparent: false,
+          desc: '温かみのある茶色の土ブロック。建築や整地に使いやすい基本素材です。'
+        },
+        STONE: {
+          id: 'STONE',
+          name: '石',
+          shortName: '石',
+          solid: true,
+          breakable: true,
+          gravity: false,
+          transparent: false,
+          desc: '頑丈な石ブロック。地面の下や岩山に広く分布しています。'
+        },
+        BEDROCK: {
+          id: 'BEDROCK',
+          name: '岩盤',
+          shortName: '岩盤',
+          solid: true,
+          breakable: false,
+          gravity: false,
+          transparent: false,
+          desc: 'ワールド最下層（y=0）にある超硬質ブロック。破壊することはできません。'
+        },
+        SAND: {
+          id: 'SAND',
+          name: '砂',
+          shortName: '砂',
+          solid: true,
+          breakable: true,
+          gravity: true,
+          transparent: false,
+          desc: '水辺や砂地に多い砂ブロック。下に空間や水があると重力で落下します。'
+        },
+        WATER: {
+          id: 'WATER',
+          name: '水',
+          shortName: '水',
+          solid: false,
+          breakable: true,
+          gravity: false,
+          transparent: true,
+          desc: '半透明の水ブロック。すり抜けて泳いだり歩いたりできます。'
+        }
+      };
+
+      const ALL_BLOCK_IDS = ['GRASS', 'DIRT', 'STONE', 'BEDROCK', 'SAND', 'WATER'];
+
+      // 初期ホットバー（1〜9スロット）
+      const DEFAULT_HOTBAR = [
+        'GRASS',
+        'DIRT',
+        'STONE',
+        'SAND',
+        'WATER',
+        'BEDROCK',
+        'GRASS',
+        'STONE',
+        'DIRT'
+      ];
+
+      // =========================================================================
+      // 2. プロシージャル・ピクセルアートテクスチャ生成（HTML5 Canvas）
+      // =========================================================================
+      // 疑似乱数生成器（シード固定で綺麗なドット柄を生成）
+      function createSeededRandom(seed) {
+        let s = seed % 2147483647;
+        if (s <= 0) s += 2147483646;
+        return function () {
+          s = (s * 16807) % 2147483647;
+          return (s - 1) / 2147483646;
+        };
+      }
+
+      // 16x16 ピクセルアートのCanvasを生成するヘルパー
+      function makePixelCanvas(seed, drawFn) {
+        const size = 16;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingEnabled = false;
+        const rng = createSeededRandom(seed);
+        drawFn(ctx, size, rng);
+        return canvas;
+      }
+
+      // 土テクスチャ生成
+      function createDirtCanvas() {
+        return makePixelCanvas(101, (ctx, size, rng) => {
+          ctx.fillStyle = '#865836';
+          ctx.fillRect(0, 0, size, size);
+          const tones = ['#73492b', '#966540', '#633d22', '#a17049'];
+          for (let y = 0; y < size; y++) {
+            for (let x = 0; x < size; x++) {
+              if (rng() < 0.42) {
+                ctx.fillStyle = tones[Math.floor(rng() * tones.length)];
+                ctx.fillRect(x, y, 1, 1);
+              }
+            }
+          }
+        });
+      }
+
+      // 草ブロック上面テクスチャ生成
+      function createGrassTopCanvas() {
+        return makePixelCanvas(202, (ctx, size, rng) => {
+          ctx.fillStyle = '#5da838';
+          ctx.fillRect(0, 0, size, size);
+          const tones = ['#4d932c', '#6ec044', '#428024', '#7fd152'];
+          for (let y = 0; y < size; y++) {
+            for (let x = 0; x < size; x++) {
+              if (rng() < 0.48) {
+                ctx.fillStyle = tones[Math.floor(rng() * tones.length)];
+                ctx.fillRect(x, y, 1, 1);
+              }
+            }
+          }
+        });
+      }
+
+      // 草ブロック側面テクスチャ生成（上が芝生、下が土）
+      function createGrassSideCanvas() {
+        const dirt = createDirtCanvas();
+        return makePixelCanvas(303, (ctx, size, rng) => {
+          ctx.drawImage(dirt, 0, 0);
+          const grassTones = ['#5da838', '#4d932c', '#6ec044', '#458526'];
+          for (let x = 0; x < size; x++) {
+            const skirt = 3 + Math.floor(rng() * 3); // 3〜5px垂れる
+            for (let y = 0; y < skirt; y++) {
+              ctx.fillStyle = grassTones[Math.floor(rng() * grassTones.length)];
+              ctx.fillRect(x, y, 1, 1);
+            }
+          }
+        });
+      }
+
+      // 石テクスチャ生成
+      function createStoneCanvas() {
+        return makePixelCanvas(404, (ctx, size, rng) => {
+          ctx.fillStyle = '#7e8288';
+          ctx.fillRect(0, 0, size, size);
+          const tones = ['#6c7075', '#92969c', '#5b5e63', '#a0a4aa'];
+          for (let y = 0; y < size; y++) {
+            for (let x = 0; x < size; x++) {
+              const r = rng();
+              if (r < 0.45) {
+                ctx.fillStyle = tones[Math.floor(rng() * tones.length)];
+                ctx.fillRect(x, y, 1, 1);
+              }
+            }
+          }
+          //  subtle crack lines
+          ctx.fillStyle = '#52555a';
+          ctx.fillRect(2, 4, 4, 1);
+          ctx.fillRect(9, 11, 5, 1);
+          ctx.fillRect(12, 3, 1, 4);
+        });
+      }
+
+      // 岩盤テクスチャ生成（黒〜濃灰の斑点）
+      function createBedrockCanvas() {
+        return makePixelCanvas(505, (ctx, size, rng) => {
+          ctx.fillStyle = '#26272b';
+          ctx.fillRect(0, 0, size, size);
+          const tones = ['#141518', '#383a40', '#1c1d21', '#4a4d54'];
+          for (let y = 0; y < size; y++) {
+            for (let x = 0; x < size; x++) {
+              ctx.fillStyle = tones[Math.floor(rng() * tones.length)];
+              ctx.fillRect(x, y, 1, 1);
+            }
+          }
+        });
+      }
+
+      // 砂テクスチャ生成
+      function createSandCanvas() {
+        return makePixelCanvas(606, (ctx, size, rng) => {
+          ctx.fillStyle = '#e3cf8b';
+          ctx.fillRect(0, 0, size, size);
+          const tones = ['#d4be77', '#eddca0', '#c4ad66', '#f2e4af'];
+          for (let y = 0; y < size; y++) {
+            for (let x = 0; x < size; x++) {
+              if (rng() < 0.5) {
+                ctx.fillStyle = tones[Math.floor(rng() * tones.length)];
+                ctx.fillRect(x, y, 1, 1);
+              }
+            }
+          }
+        });
+      }
+
+      // 水テクスチャ生成
+      function createWaterCanvas() {
+        return makePixelCanvas(707, (ctx, size, rng) => {
+          ctx.fillStyle = '#2589e8';
+          ctx.fillRect(0, 0, size, size);
+          const tones = ['#1b75cf', '#3ca0ff', '#1663b0', '#58b3ff'];
+          for (let y = 0; y < size; y++) {
+            for (let x = 0; x < size; x++) {
+              if (rng() < 0.35) {
+                ctx.fillStyle = tones[Math.floor(rng() * tones.length)];
+                ctx.fillRect(x, y, 1, 1);
+              }
+            }
+          }
+        });
+      }
+
+      const blockCanvases = {
+        GRASS: createGrassSideCanvas(),
+        GRASS_TOP: createGrassTopCanvas(),
+        DIRT: createDirtCanvas(),
+        STONE: createStoneCanvas(),
+        BEDROCK: createBedrockCanvas(),
+        SAND: createSandCanvas(),
+        WATER: createWaterCanvas()
+      };
+
+      function canvasToTexture(canvas, isTransparent = false) {
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.magFilter = THREE.NearestFilter;
+        tex.minFilter = THREE.NearestFilter;
+        tex.generateMipmaps = false;
+        tex.needsUpdate = true;
+        if (!isTransparent && THREE.SRGBColorSpace) {
+          tex.colorSpace = THREE.SRGBColorSpace;
+        }
+        return tex;
+      }
+
+      // Three.js用マテリアル辞書
+      const blockMaterials = {
+        GRASS: [
+          new THREE.MeshLambertMaterial({ map: canvasToTexture(blockCanvases.GRASS) }),     // +x
+          new THREE.MeshLambertMaterial({ map: canvasToTexture(blockCanvases.GRASS) }),     // -x
+          new THREE.MeshLambertMaterial({ map: canvasToTexture(blockCanvases.GRASS_TOP) }), // +y
+          new THREE.MeshLambertMaterial({ map: canvasToTexture(blockCanvases.DIRT) }),      // -y
+          new THREE.MeshLambertMaterial({ map: canvasToTexture(blockCanvases.GRASS) }),     // +z
+          new THREE.MeshLambertMaterial({ map: canvasToTexture(blockCanvases.GRASS) })      // -z
+        ],
+        DIRT: new THREE.MeshLambertMaterial({ map: canvasToTexture(blockCanvases.DIRT) }),
+        STONE: new THREE.MeshLambertMaterial({ map: canvasToTexture(blockCanvases.STONE) }),
+        BEDROCK: new THREE.MeshLambertMaterial({ map: canvasToTexture(blockCanvases.BEDROCK) }),
+        SAND: new THREE.MeshLambertMaterial({ map: canvasToTexture(blockCanvases.SAND) }),
+        WATER: new THREE.MeshLambertMaterial({
+          map: canvasToTexture(blockCanvases.WATER, true),
+          transparent: true,
+          opacity: 0.66,
+          depthWrite: false,
+          side: THREE.DoubleSide
+        })
+      };
+
+      // =========================================================================
+      // 3. Web Audio API サウンドエフェクト（外部音声ファイルなし）
+      // =========================================================================
+      class SoundEngine {
+        constructor() {
+          this.ctx = null;
+          this.enabled = true;
+        }
+
+        ensureContext() {
+          if (!this.enabled) return null;
+          if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) {
+              this.ctx = new AudioCtx();
+            }
+          }
+          if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => {});
+          }
+          return this.ctx;
+        }
+
+        playTone(freq, endFreq, duration, type = 'triangle', gainPeak = 0.12) {
+          const ctx = this.ensureContext();
+          if (!ctx) return;
+          const now = ctx.currentTime;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq, now);
+          osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.linearRampToValueAtTime(gainPeak, now + 0.01);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now);
+          osc.stop(now + duration + 0.02);
+        }
+
+        playBreak(blockId) {
+          if (blockId === 'STONE' || blockId === 'BEDROCK') {
+            this.playTone(170, 58, 0.12, 'square', 0.09);
+          } else if (blockId === 'WATER') {
+            this.playTone(320, 180, 0.11, 'sine', 0.08);
+          } else {
+            this.playTone(210, 75, 0.1, 'triangle', 0.11);
+          }
+        }
+
+        playPlace(blockId) {
+          if (blockId === 'WATER') {
+            this.playTone(260, 420, 0.12, 'sine', 0.09);
+          } else if (blockId === 'SAND') {
+            this.playTone(310, 190, 0.08, 'triangle', 0.09);
+          } else {
+            this.playTone(160, 290, 0.08, 'triangle', 0.11);
+          }
+        }
+
+        playBedrockDenied() {
+          this.playTone(115, 85, 0.14, 'sawtooth', 0.08);
+        }
+
+        playJump() {
+          this.playTone(210, 360, 0.11, 'sine', 0.07);
+        }
+
+        playStep(inWater) {
+          if (inWater) {
+            this.playTone(240, 310, 0.07, 'sine', 0.045);
+          } else {
+            this.playTone(135, 95, 0.055, 'triangle', 0.04);
+          }
+        }
+      }
+
+      const sound = new SoundEngine();
+
+      // =========================================================================
+      // 4. シーン・カメラ・レンダラー・ライティングセットアップ
+      // =========================================================================
+      const canvas = document.getElementById('game-canvas');
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x87ceeb);
+      scene.fog = new THREE.FogExp2(0x9bd6f2, 0.015);
+
+      const camera = new THREE.PerspectiveCamera(
+        72,
+        window.innerWidth / window.innerHeight,
+        0.08,
+        140
+      );
+      camera.rotation.order = 'YXZ';
+
+      const renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: false,
+        powerPreference: 'high-performance'
+      });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      if (THREE.SRGBColorSpace) {
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+      }
+
+      // 太陽光・環境光・ヘミスフィア光
+      const hemiLight = new THREE.HemisphereLight(0xdff4ff, 0x5d4732, 0.85);
+      scene.add(hemiLight);
+
+      const dirLight = new THREE.DirectionalLight(0xfff8e7, 0.85);
+      dirLight.position.set(24, 42, 18);
+      scene.add(dirLight);
+
+      const backLight = new THREE.DirectionalLight(0xa8d5ff, 0.28);
+      backLight.position.set(-20, 20, -24);
+      scene.add(backLight);
+
+      // ターゲットブロックのワイヤーフレーム枠
+      const boxGeometry = new THREE.BoxGeometry(1, 1, 1);
+      const highlightEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.008, 1.008, 1.008));
+      const highlightLine = new THREE.LineSegments(
+        highlightEdges,
+        new THREE.LineBasicMaterial({ color: 0x111111, linewidth: 2 })
+      );
+      highlightLine.visible = false;
+      scene.add(highlightLine);
+
+      // 破壊／岩盤拒否時のパーティクルグループ
+      const particleGroup = new THREE.Group();
+      scene.add(particleGroup);
+      const particles = [];
+
+      function spawnParticles(x, y, z, colorHex, count = 10) {
+        const pGeo = new THREE.BoxGeometry(0.14, 0.14, 0.14);
+        const pMat = new THREE.MeshBasicMaterial({ color: colorHex });
+        for (let i = 0; i < count; i++) {
+          const mesh = new THREE.Mesh(pGeo, pMat);
+          mesh.position.set(
+            x + (Math.random() - 0.5) * 0.6,
+            y + (Math.random() - 0.5) * 0.6,
+            z + (Math.random() - 0.5) * 0.6
+          );
+          const vx = (Math.random() - 0.5) * 4.5;
+          const vy = 1.8 + Math.random() * 3.5;
+          const vz = (Math.random() - 0.5) * 4.5;
+          particleGroup.add(mesh);
+          particles.push({ mesh, vx, vy, vz, life: 0.45 + Math.random() * 0.25 });
+        }
+      }
+
+      // =========================================================================
+      // 5. ワールド管理（28x28グリッド・地形生成・ブロック追加/削除・砂落下）
+      // =========================================================================
+      const WORLD_SIZE_X = 28;
+      const WORLD_SIZE_Z = 28;
+      const MIN_X = -Math.floor(WORLD_SIZE_X / 2); // -14
+      const MAX_X = MIN_X + WORLD_SIZE_X - 1;       // +13
+      const MIN_Z = -Math.floor(WORLD_SIZE_Z / 2); // -14
+      const MAX_Z = MIN_Z + WORLD_SIZE_Z - 1;       // +13
+      const WATER_LEVEL = 5;
+
+      const worldBlocks = new Map(); // key "x,y,z" -> blockId
+      const blockMeshes = new Map(); // key "x,y,z" -> THREE.Mesh
+      const solidColliders = []; // Raycast用メッシュ配列
+
+      function keyOf(x, y, z) {
+        return `${x},${y},${z}`;
+      }
+
+      function isWithinWorldBounds(x, y, z) {
+        return x >= MIN_X && x <= MAX_X && z >= MIN_Z && z <= MAX_Z && y >= 0 && y <= 24;
+      }
+
+      function getBlock(x, y, z) {
+        return worldBlocks.get(keyOf(x, y, z)) || null;
+      }
+
+      function addBlockMesh(x, y, z, blockId) {
+        const k = keyOf(x, y, z);
+        if (blockMeshes.has(k)) {
+          removeBlockMesh(x, y, z);
+        }
+        const mat = blockMaterials[blockId];
+        const mesh = new THREE.Mesh(boxGeometry, mat);
+        mesh.position.set(x + 0.5, y + 0.5, z + 0.5);
+        mesh.userData = { gridPos: { x, y, z }, blockId };
+        scene.add(mesh);
+        blockMeshes.set(k, mesh);
+        solidColliders.push(mesh);
+      }
+
+      function removeBlockMesh(x, y, z) {
+        const k = keyOf(x, y, z);
+        const mesh = blockMeshes.get(k);
+        if (!mesh) return;
+        scene.remove(mesh);
+        blockMeshes.delete(k);
+        const idx = solidColliders.indexOf(mesh);
+        if (idx !== -1) {
+          solidColliders.splice(idx, 1);
+        }
+      }
+
+      function setBlock(x, y, z, blockId) {
+        if (!isWithinWorldBounds(x, y, z)) return false;
+        const k = keyOf(x, y, z);
+        if (!blockId) {
+          worldBlocks.delete(k);
+          removeBlockMesh(x, y, z);
+          return true;
+        }
+        worldBlocks.set(k, blockId);
+        addBlockMesh(x, y, z, blockId);
+        return true;
+      }
+
+      // 滑らかな丘・砂地・池を作る高さ関数
+      function getTerrainHeight(x, z) {
+        const nx = (x - MIN_X) / WORLD_SIZE_X;
+        const nz = (z - MIN_Z) / WORLD_SIZE_Z;
+        const h1 = Math.sin(nx * Math.PI * 2.2) * Math.cos(nz * Math.PI * 2.0) * 2.4;
+        const h2 = Math.sin((x + z) * 0.24) * 1.3;
+        const h3 = Math.cos(x * 0.37 - z * 0.29) * 0.9;
+        // 池を作る窪み
+        const dxPond = x - 3.5;
+        const dzPond = z - 2.5;
+        const pondDist = Math.sqrt(dxPond * dxPond + dzPond * dzPond);
+        const pondDip = pondDist < 5.2 ? (1 - pondDist / 5.2) * 3.8 : 0;
+
+        // 砂浜エリア
+        const dxSand = x + 6.5;
+        const dzSand = z + 5.0;
+        const sandDist = Math.sqrt(dxSand * dxSand + dzSand * dzSand);
+        const sandFlatten = sandDist < 5.5 ? (1 - sandDist / 5.5) * 1.4 : 0;
+
+        const rawH = 7 + h1 + h2 + h3 - pondDip - sandFlatten * 0.4;
+        return Math.max(2, Math.min(12, Math.round(rawH)));
+      }
+
+      let spawnPos = new THREE.Vector3(0.5, 9.2, 0.5);
+
+      function generateWorld() {
+        // 既存ブロッククリア
+        for (const k of Array.from(worldBlocks.keys())) {
+          const [x, y, z] = k.split(',').map(Number);
+          setBlock(x, y, z, null);
+        }
+
+        for (let x = MIN_X; x <= MAX_X; x++) {
+          for (let z = MIN_Z; z <= MAX_Z; z++) {
+            const surfaceY = getTerrainHeight(x, z);
+
+            // y = 0 は必ず岩盤（BEDROCK）
+            setBlock(x, 0, z, 'BEDROCK');
+
+            // 地下の石層（STONE）
+            for (let y = 1; y < surfaceY - 2; y++) {
+              setBlock(x, y, z, 'STONE');
+            }
+
+            // 表層付近の土・砂・草ブロック
+            const isNearWater = surfaceY <= WATER_LEVEL + 1;
+            const dxSand = x + 6.5;
+            const dzSand = z + 5.0;
+            const isSandPatch = Math.sqrt(dxSand * dxSand + dzSand * dzSand) < 5.2;
+
+            for (let y = Math.max(1, surfaceY - 2); y <= surfaceY; y++) {
+              if (y === surfaceY) {
+                if (surfaceY <= WATER_LEVEL) {
+                  setBlock(x, y, z, isNearWater ? 'SAND' : 'DIRT');
+                } else if (isSandPatch || isNearWater) {
+                  setBlock(x, y, z, 'SAND');
+                } else {
+                  setBlock(x, y, z, 'GRASS');
+                }
+              } else {
+                setBlock(x, y, z, isSandPatch ? 'SAND' : 'DIRT');
+              }
+            }
+
+            // 水面（WATER_LEVEL）まで水を満たす
+            if (surfaceY < WATER_LEVEL) {
+              for (let y = surfaceY + 1; y <= WATER_LEVEL; y++) {
+                setBlock(x, y, z, 'WATER');
+              }
+            }
+          }
+        }
+
+        // プレイヤー初期スポーン位置を安全な地上へ配置
+        let sx = 0;
+        let sz = -4;
+        let sy = getTerrainHeight(sx, sz);
+        if (sy < WATER_LEVEL) {
+          sx = 0;
+          sz = -8;
+          sy = getTerrainHeight(sx, sz);
+        }
+        spawnPos.set(sx + 0.5, Math.max(sy, WATER_LEVEL) + 1.05, sz + 0.5);
+      }
+
+      generateWorld();
+
+      // 砂ブロックの重力落下シミュレーション（一定間隔で下へ1マス落ちる）
+      let sandFallTimer = 0;
+      function updateSandGravity(dt) {
+        sandFallTimer += dt;
+        if (sandFallTimer < 0.14) return;
+        sandFallTimer = 0;
+
+        // 下から上へ走査して連鎖落下を自然にする
+        const sandCoords = [];
+        for (const [k, bId] of worldBlocks.entries()) {
+          if (bId === 'SAND') {
+            const [x, y, z] = k.split(',').map(Number);
+            sandCoords.push({ x, y, z });
+          }
+        }
+        sandCoords.sort((a, b) => a.y - b.y);
+
+        for (const { x, y, z } of sandCoords) {
+          if (y <= 1) continue;
+          const below = getBlock(x, y - 1, z);
+          if (!below || below === 'WATER') {
+            // プレイヤーの足元と重ならない場合のみ落下
+            const overlapsPlayer = checkBoxOverlapsPlayer(x, y - 1, z);
+            if (!overlapsPlayer) {
+              setBlock(x, y, z, null);
+              setBlock(x, y - 1, z, 'SAND');
+              sound.playPlace('SAND');
+            }
+          }
+        }
+      }
+
+      // =========================================================================
+      // 6. プレイヤー物理・衝突判定・操作状態
+      // =========================================================================
+      const PLAYER_RADIUS = 0.32;
+      const STAND_EYE_HEIGHT = 1.62;
+      const CROUCH_EYE_HEIGHT = 1.18;
+      const STAND_HEIGHT = 1.8;
+      const CROUCH_HEIGHT = 1.38;
+
+      const player = {
+        pos: spawnPos.clone(),
+        vel: new THREE.Vector3(0, 0, 0),
+        yaw: 0,
+        pitch: 0,
+        onGround: false,
+        crouching: false,
+        sprinting: false,
+        stepAccumulator: 0
+      };
+
+      camera.position.copy(player.pos);
+
+      // ブロック [x, x+1] x [y, y+1] x [z, z+1] とプレイヤーAABBの重なり判定
+      function checkBoxOverlapsPlayer(bx, by, bz, testPos = player.pos, height = STAND_HEIGHT) {
+        const minX = testPos.x - PLAYER_RADIUS;
+        const maxX = testPos.x + PLAYER_RADIUS;
+        const minY = testPos.y;
+        const maxY = testPos.y + height;
+        const minZ = testPos.z - PLAYER_RADIUS;
+        const maxZ = testPos.z + PLAYER_RADIUS;
+
+        return (
+          maxX > bx + 0.001 &&
+          minX < bx + 1 - 0.001 &&
+          maxY > by + 0.001 &&
+          minY < by + 1 - 0.001 &&
+          maxZ > bz + 0.001 &&
+          minZ < bz + 1 - 0.001
+        );
+      }
+
+      function isSolidAt(x, y, z) {
+        const bId = getBlock(x, y, z);
+        if (!bId) return false;
+        const def = BLOCK_TYPES[bId];
+        return Boolean(def && def.solid);
+      }
+
+      function collidesAt(testPos, height) {
+        const minX = Math.floor(testPos.x - PLAYER_RADIUS);
+        const maxX = Math.floor(testPos.x + PLAYER_RADIUS);
+        const minY = Math.floor(testPos.y);
+        const maxY = Math.floor(testPos.y + height - 0.001);
+        const minZ = Math.floor(testPos.z - PLAYER_RADIUS);
+        const maxZ = Math.floor(testPos.z + PLAYER_RADIUS);
+
+        for (let x = minX; x <= maxX; x++) {
+          for (let y = minY; y <= maxY; y++) {
+            for (let z = minZ; z <= maxZ; z++) {
+              if (isSolidAt(x, y, z)) {
+                return true;
+              }
+            }
+          }
+        }
+        return false;
+      }
+
+      // しゃがみ時の落下防止（足元の固体ブロックの端で止まる）
+      function wouldWalkOffEdgeCrouching(nextX, nextZ, height) {
+        if (!player.crouching || !player.onGround) return false;
+        const testPos = new THREE.Vector3(nextX, player.pos.y, nextZ);
+        if (collidesAt(testPos, height)) return false;
+
+        // 足元すぐ下の1マス範囲に固体ブロックがあるか確認
+        const footY = Math.floor(player.pos.y - 0.15);
+        const minX = Math.floor(nextX - PLAYER_RADIUS + 0.04);
+        const maxX = Math.floor(nextX + PLAYER_RADIUS - 0.04);
+        const minZ = Math.floor(nextZ - PLAYER_RADIUS + 0.04);
+        const maxZ = Math.floor(nextZ + PLAYER_RADIUS - 0.04);
+
+        for (let x = minX; x <= maxX; x++) {
+          for (let z = minZ; z <= maxZ; z++) {
+            if (isSolidAt(x, footY, z)) {
+              return false;
+            }
+          }
+        }
+        return true;
+      }
+
+      function isPlayerInWater() {
+        const eyeY = player.pos.y + (player.crouching ? CROUCH_EYE_HEIGHT : STAND_EYE_HEIGHT) * 0.75;
+        const bx = Math.floor(player.pos.x);
+        const by = Math.floor(eyeY);
+        const bz = Math.floor(player.pos.z);
+        return getBlock(bx, by, bz) === 'WATER' || getBlock(bx, Math.floor(player.pos.y + 0.2), bz) === 'WATER';
+      }
+
+      // =========================================================================
+      // 7. ホットバー＆インベントリUI（Eキー・1〜9キー・マウスホイール）
+      // =========================================================================
+      let hotbarSlots = [...DEFAULT_HOTBAR];
+      let activeSlotIndex = 0; // 0..8 -> 1..9
+      let selectedPaletteBlockId = 'GRASS';
+      let inventoryOpen = false;
+
+      const hotbarContainer = document.getElementById('hotbar-container');
+      const hotbarCaption = document.getElementById('hotbar-caption');
+      const invModal = document.getElementById('inventory-modal');
+      const invPaletteEl = document.getElementById('inv-block-palette');
+      const invHotbarGridEl = document.getElementById('inv-hotbar-grid');
+      const invSelectedLabelEl = document.getElementById('inv-selected-label');
+      const invBlockDescEl = document.getElementById('inv-block-desc');
+
+      function createBlockIconCanvas(blockId, sizePx = 36) {
+        const c = document.createElement('canvas');
+        c.width = sizePx;
+        c.height = sizePx;
+        c.className = 'block-icon';
+        const ctx = c.getContext('2d');
+        ctx.imageSmoothingEnabled = false;
+
+        // 簡易アイソメトリックキューブ描画（16x16テクスチャを使用）
+        const w = sizePx;
+        const h = sizePx;
+        const cx = w / 2;
+        const cy = h / 2 + 2;
+        const rx = w * 0.34;
+        const ry = h * 0.17;
+        const depth = h * 0.34;
+
+        const topTex = blockId === 'GRASS' ? blockCanvases.GRASS_TOP : blockCanvases[blockId];
+        const sideTex = blockCanvases[blockId];
+
+        ctx.save();
+        if (blockId === 'WATER') {
+          ctx.globalAlpha = 0.78;
+        }
+
+        // 左面
+        ctx.beginPath();
+        ctx.moveTo(cx - rx, cy - ry);
+        ctx.lineTo(cx, cy);
+        ctx.lineTo(cx, cy + depth);
+        ctx.lineTo(cx - rx, cy + depth - ry);
+        ctx.closePath();
+        ctx.fillStyle = blockId === 'WATER' ? '#1e78d4' : '#6f6f75';
+        ctx.fill();
+        ctx.save();
+        ctx.clip();
+        ctx.drawImage(sideTex, cx - rx, cy - ry, rx, depth + ry);
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.fillRect(cx - rx, cy - ry, rx, depth + ry);
+        ctx.restore();
+
+        // 右面
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + rx, cy - ry);
+        ctx.lineTo(cx + rx, cy + depth - ry);
+        ctx.lineTo(cx, cy + depth);
+        ctx.closePath();
+        ctx.fillStyle = '#525258';
+        ctx.fill();
+        ctx.save();
+        ctx.clip();
+        ctx.drawImage(sideTex, cx, cy - ry, rx, depth + ry);
+        ctx.fillStyle = 'rgba(0,0,0,0.38)';
+        ctx.fillRect(cx, cy - ry, rx, depth + ry);
+        ctx.restore();
+
+        // 上面
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - ry * 2);
+        ctx.lineTo(cx + rx, cy - ry);
+        ctx.lineTo(cx, cy);
+        ctx.lineTo(cx - rx, cy - ry);
+        ctx.closePath();
+        ctx.fillStyle = '#9ca3af';
+        ctx.fill();
+        ctx.save();
+        ctx.clip();
+        ctx.drawImage(topTex, cx - rx, cy - ry * 2, rx * 2, ry * 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillRect(cx - rx, cy - ry * 2, rx * 2, ry * 2);
+        ctx.restore();
+
+        // 外枠線
+        ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - ry * 2);
+        ctx.lineTo(cx + rx, cy - ry);
+        ctx.lineTo(cx + rx, cy + depth - ry);
+        ctx.lineTo(cx, cy + depth);
+        ctx.lineTo(cx - rx, cy + depth - ry);
+        ctx.lineTo(cx - rx, cy - ry);
+        ctx.closePath();
+        ctx.stroke();
+
+        ctx.restore();
+        return c;
+      }
+
+      function renderHotbar() {
+        hotbarContainer.innerHTML = '';
+        for (let i = 0; i < 9; i++) {
+          const blockId = hotbarSlots[i];
+          const def = BLOCK_TYPES[blockId];
+          const slotBtn = document.createElement('button');
+          slotBtn.type = 'button';
+          slotBtn.className = `mc-slot relative flex flex-col items-center justify-center py-1 px-0.5 cursor-pointer ${
+            i === activeSlotIndex ? 'mc-slot-active' : ''
+          }`;
+
+          const numBadge = document.createElement('span');
+          numBadge.className = 'absolute top-0.5 left-1 text-[10px] font-bold text-zinc-300 leading-none';
+          numBadge.textContent = String(i + 1);
+          slotBtn.appendChild(numBadge);
+
+          const icon = createBlockIconCanvas(blockId, 32);
+          slotBtn.appendChild(icon);
+
+          const label = document.createElement('span');
+          label.className = 'text-[10px] text-zinc-100 truncate max-w-full leading-tight mt-0.5';
+          label.textContent = def.shortName;
+          slotBtn.appendChild(label);
+
+          slotBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            selectHotbarSlot(i);
+          });
+
+          hotbarContainer.appendChild(slotBtn);
+        }
+
+        const currentDef = BLOCK_TYPES[hotbarSlots[activeSlotIndex]];
+        hotbarCaption.textContent = `${activeSlotIndex + 1}: ${currentDef.name}`;
+      }
+
+      function selectHotbarSlot(index) {
+        activeSlotIndex = ((index % 9) + 9) % 9;
+        renderHotbar();
+        if (inventoryOpen) {
+          renderInventoryModal();
+        }
+      }
+
+      function assignBlockToHotbar(slotIndex, blockId) {
+        if (slotIndex < 0 || slotIndex > 8) return;
+        hotbarSlots[slotIndex] = blockId;
+        activeSlotIndex = slotIndex;
+        renderHotbar();
+        renderInventoryModal();
+        showToast(`スロット ${slotIndex + 1} に「${BLOCK_TYPES[blockId].name}」を設定しました`);
+      }
+
+      function renderInventoryModal() {
+        // パレット描画
+        invPaletteEl.innerHTML = '';
+        ALL_BLOCK_IDS.forEach((bId) => {
+          const def = BLOCK_TYPES[bId];
+          const card = document.createElement('button');
+          card.type = 'button';
+          const isSelected = selectedPaletteBlockId === bId;
+          card.className = `mc-slot flex items-center gap-2.5 p-2 text-left cursor-pointer ${
+            isSelected ? 'mc-slot-selected-inv bg-sky-950/60' : ''
+          }`;
+
+          card.appendChild(createBlockIconCanvas(bId, 36));
+
+          const info = document.createElement('div');
+          info.className = 'min-w-0 flex-1';
+          const title = document.createElement('div');
+          title.className = 'text-xs sm:text-sm font-bold text-white truncate';
+          title.textContent = def.name;
+
+          const sub = document.createElement('div');
+          sub.className = 'text-[10px] text-zinc-400 truncate';
+          if (bId === 'BEDROCK') sub.textContent = '破壊不可・最下層';
+          else if (bId === 'SAND') sub.textContent = '落下あり・固体';
+          else if (bId === 'WATER') sub.textContent = '透過・通り抜け可能';
+          else sub.textContent = '固体ブロック';
+
+          info.appendChild(title);
+          info.appendChild(sub);
+          card.appendChild(info);
+
+          card.addEventListener('click', () => {
+            selectedPaletteBlockId = bId;
+            renderInventoryModal();
+          });
+
+          invPaletteEl.appendChild(card);
+        });
+
+        // ホットバー割り当てスロット描画
+        invHotbarGridEl.innerHTML = '';
+        for (let i = 0; i < 9; i++) {
+          const bId = hotbarSlots[i];
+          const def = BLOCK_TYPES[bId];
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `mc-slot relative flex flex-col items-center justify-center py-1.5 px-0.5 cursor-pointer ${
+            i === activeSlotIndex ? 'mc-slot-active' : ''
+          }`;
+
+          const badge = document.createElement('span');
+          badge.className = 'text-[10px] font-bold text-amber-300 leading-none mb-0.5';
+          badge.textContent = `[${i + 1}]`;
+          btn.appendChild(badge);
+
+          btn.appendChild(createBlockIconCanvas(bId, 30));
+
+          const nameEl = document.createElement('span');
+          nameEl.className = 'text-[10px] text-zinc-200 truncate max-w-full mt-0.5';
+          nameEl.textContent = def.shortName;
+          btn.appendChild(nameEl);
+
+          btn.addEventListener('click', () => {
+            assignBlockToHotbar(i, selectedPaletteBlockId);
+          });
+
+          invHotbarGridEl.appendChild(btn);
+        }
+
+        const selDef = BLOCK_TYPES[selectedPaletteBlockId];
+        invSelectedLabelEl.textContent = `選択中: ${selDef.name}`;
+        invBlockDescEl.textContent = `${selDef.name}: ${selDef.desc}`;
+      }
+
+      const toastContainer = document.getElementById('toast-container');
+      function showToast(message, isWarning = false) {
+        const el = document.createElement('div');
+        el.className = `toast-anim mc-panel px-4 py-1.5 text-xs sm:text-sm pixel-font whitespace-nowrap ${
+          isWarning ? 'text-rose-300 border-rose-500' : 'text-amber-200 border-amber-400'
+        }`;
+        el.textContent = message;
+        toastContainer.innerHTML = '';
+        toastContainer.appendChild(el);
+      }
+
+      function toggleInventory(forceState) {
+        const next = typeof forceState === 'boolean' ? forceState : !inventoryOpen;
+        inventoryOpen = next;
+        if (inventoryOpen) {
+          invModal.classList.remove('hidden');
+          invModal.classList.add('flex');
+          renderInventoryModal();
+          if (document.pointerLockElement === canvas) {
+            document.exitPointerLock();
+          }
+        } else {
+          invModal.classList.add('hidden');
+          invModal.classList.remove('flex');
+          updateLockOverlayVisibility();
+        }
+      }
+
+      document.getElementById('open-inv-btn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleInventory(true);
+      });
+      document.getElementById('close-inv-btn').addEventListener('click', () => {
+        toggleInventory(false);
+      });
+      document.getElementById('reset-hotbar-btn').addEventListener('click', () => {
+        hotbarSlots = [...DEFAULT_HOTBAR];
+        activeSlotIndex = 0;
+        renderHotbar();
+        renderInventoryModal();
+        showToast('ホットバーを初期配置に戻しました');
+      });
+
+      renderHotbar();
+
+      // =========================================================================
+      // 8. レイキャスト・ブロック破壊（左クリック）・ブロック設置（Fキー）
+      // =========================================================================
+      const raycaster = new THREE.Raycaster();
+      raycaster.far = 6.5;
+
+      const targetReadout = document.getElementById('target-readout');
+      let currentTarget = null; // { pos: {x,y,z}, normal: {x,y,z}, blockId }
+
+      function updateTargetedBlock() {
+        if (inventoryOpen) {
+          currentTarget = null;
+          highlightLine.visible = false;
+          targetReadout.textContent = '視線: インベントリ表示中';
+          return;
+        }
+
+        raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+        const hits = raycaster.intersectObjects(solidColliders, false);
+
+        if (hits.length > 0) {
+          const hit = hits[0];
+          const gPos = hit.object.userData.gridPos;
+          const blockId = getBlock(gPos.x, gPos.y, gPos.z);
+          if (!blockId) {
+            currentTarget = null;
+            highlightLine.visible = false;
+            return;
+          }
+
+          const n = hit.face ? hit.face.normal : new THREE.Vector3(0, 1, 0);
+          // ワールド法線に変換
+          const worldNormal = n.clone().transformDirection(hit.object.matrixWorld);
+          const nx = Math.round(worldNormal.x);
+          const ny = Math.round(worldNormal.y);
+          const nz = Math.round(worldNormal.z);
+
+          currentTarget = {
+            pos: { x: gPos.x, y: gPos.y, z: gPos.z },
+            normal: { x: nx, y: ny, z: nz },
+            blockId
+          };
+
+          highlightLine.position.set(gPos.x + 0.5, gPos.y + 0.5, gPos.z + 0.5);
+          highlightLine.visible = true;
+
+          const bDef = BLOCK_TYPES[blockId];
+          targetReadout.textContent = `視線: ${bDef.name} (${gPos.x}, ${gPos.y}, ${gPos.z})`;
+        } else {
+          currentTarget = null;
+          highlightLine.visible = false;
+          targetReadout.textContent = '視線: なし';
+        }
+      }
+
+      // 左クリックでブロック破壊
+      function breakTargetedBlock() {
+        if (inventoryOpen || !currentTarget) return;
+        const { x, y, z } = currentTarget.pos;
+        const blockId = getBlock(x, y, z);
+        if (!blockId) return;
+
+        const def = BLOCK_TYPES[blockId];
+        if (!def.breakable || blockId === 'BEDROCK' || y === 0) {
+          sound.playBedrockDenied();
+          spawnParticles(x + 0.5, y + 0.5, z + 0.5, 0xfacc15, 7);
+          showToast('岩盤は破壊できません！', true);
+          return;
+        }
+
+        setBlock(x, y, z, null);
+        sound.playBreak(blockId);
+
+        const colorMap = {
+          GRASS: 0x5da838,
+          DIRT: 0x865836,
+          STONE: 0x7e8288,
+          SAND: 0xe3cf8b,
+          WATER: 0x2589e8
+        };
+        spawnParticles(x + 0.5, y + 0.5, z + 0.5, colorMap[blockId] || 0xffffff, 12);
+        updateTargetedBlock();
+      }
+
+      // Fキーでブロック設置
+      function placeSelectedBlock() {
+        if (inventoryOpen || !currentTarget) return;
+        const placeX = currentTarget.pos.x + currentTarget.normal.x;
+        const placeY = currentTarget.pos.y + currentTarget.normal.y;
+        const placeZ = currentTarget.pos.z + currentTarget.normal.z;
+
+        if (!isWithinWorldBounds(placeX, placeY, placeZ)) {
+          showToast('ワールド範囲外には設置できません', true);
+          return;
+        }
+
+        const existing = getBlock(placeX, placeY, placeZ);
+        const blockToPlace = hotbarSlots[activeSlotIndex];
+        const newDef = BLOCK_TYPES[blockToPlace];
+
+        // すでに同じブロックがある場合は置かない（空気または水なら置ける）
+        if (existing === blockToPlace) return;
+        if (existing && existing !== 'WATER') return;
+
+        // 固体ブロックを設置する場合、プレイヤー自身のバウンディングボックスと重なる位置は防止
+        const currentHeight = player.crouching ? CROUCH_HEIGHT : STAND_HEIGHT;
+        if (newDef.solid && checkBoxOverlapsPlayer(placeX, placeY, placeZ, player.pos, currentHeight)) {
+          showToast('プレイヤーと重なる位置には設置できません', true);
+          return;
+        }
+
+        setBlock(placeX, placeY, placeZ, blockToPlace);
+        sound.playPlace(blockToPlace);
+        spawnParticles(
+          placeX + 0.5,
+          placeY + 0.5,
+          placeZ + 0.5,
+          newDef.transparent ? 0x38bdf8 : 0xe4e4e7,
+          6
+        );
+        updateTargetedBlock();
+      }
+
+      // =========================================================================
+      // 9. 入力処理（WASD・Space・Shift・Ctrl・1-9・E・F・左クリック・ポインターロック）
+      // =========================================================================
+      const keys = {
+        KeyW: false,
+        KeyA: false,
+        KeyS: false,
+        KeyD: false,
+        Space: false,
+        ShiftLeft: false,
+        ShiftRight: false,
+        ControlLeft: false,
+        ControlRight: false
+      };
+
+      let dragLookEnabled = false;
+      let isDraggingLook = false;
+      let lastPointerX = 0;
+      let lastPointerY = 0;
+
+      const lockOverlay = document.getElementById('lock-overlay');
+      const startPlayBtn = document.getElementById('start-play-btn');
+      const fallbackLookBtn = document.getElementById('fallback-look-btn');
+      const lockStatusNote = document.getElementById('lock-status-note');
+
+      function updateLockOverlayVisibility() {
+        const isLocked = document.pointerLockElement === canvas;
+        if (inventoryOpen) {
+          lockOverlay.classList.add('hidden');
+          return;
+        }
+        if (isLocked || dragLookEnabled) {
+          lockOverlay.classList.add('hidden');
+        } else {
+          lockOverlay.classList.remove('hidden');
+        }
+      }
+
+      function requestPointerLockSafe() {
+        if (inventoryOpen) return;
+        try {
+          if (canvas.requestPointerLock) {
+            const promise = canvas.requestPointerLock();
+            if (promise && typeof promise.catch === 'function') {
+              promise.catch(() => {
+                dragLookEnabled = true;
+                updateLockOverlayVisibility();
+                showToast('ドラッグ視点モードを有効にしました（マウスドラッグで視点移動）');
+              });
+            }
+          } else {
+            dragLookEnabled = true;
+            updateLockOverlayVisibility();
+          }
+        } catch (err) {
+          dragLookEnabled = true;
+          updateLockOverlayVisibility();
+        }
+      }
+
+      startPlayBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sound.ensureContext();
+        requestPointerLockSafe();
+      });
+
+      fallbackLookBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sound.ensureContext();
+        dragLookEnabled = true;
+        updateLockOverlayVisibility();
+        showToast('ドラッグ視点モードを開始しました');
+      });
+
+      document.addEventListener('pointerlockchange', () => {
+        updateLockOverlayVisibility();
+      });
+
+      document.addEventListener('pointerlockerror', () => {
+        dragLookEnabled = true;
+        updateLockOverlayVisibility();
+        lockStatusNote.textContent =
+          'ポインターロックがブロックされたため、ドラッグ視点モードに切り替えました。画面をドラッグして見回せます。';
+      });
+
+      // マウス視点移動
+      const MOUSE_SENSITIVITY = 0.0022;
+      function applyLookDelta(dx, dy) {
+        if (inventoryOpen) return;
+        player.yaw -= dx * MOUSE_SENSITIVITY;
+        player.pitch -= dy * MOUSE_SENSITIVITY;
+        const maxPitch = Math.PI / 2 - 0.02;
+        player.pitch = Math.max(-maxPitch, Math.min(maxPitch, player.pitch));
+      }
+
+      document.addEventListener('mousemove', (e) => {
+        if (document.pointerLockElement === canvas) {
+          applyLookDelta(e.movementX || 0, e.movementY || 0);
+        } else if (dragLookEnabled && isDraggingLook) {
+          const dx = e.clientX - lastPointerX;
+          const dy = e.clientY - lastPointerY;
+          lastPointerX = e.clientX;
+          lastPointerY = e.clientY;
+          applyLookDelta(dx, dy);
+        }
+      });
+
+      canvas.addEventListener('mousedown', (e) => {
+        sound.ensureContext();
+        if (inventoryOpen) return;
+
+        if (document.pointerLockElement !== canvas && !dragLookEnabled) {
+          requestPointerLockSafe();
+          return;
+        }
+
+        if (dragLookEnabled && document.pointerLockElement !== canvas) {
+          isDraggingLook = true;
+          lastPointerX = e.clientX;
+          lastPointerY = e.clientY;
+        }
+
+        if (e.button === 0) {
+          breakTargetedBlock();
+        }
+      });
+
+      window.addEventListener('mouseup', () => {
+        isDraggingLook = false;
+      });
+
+      // マウスホイールでホットバー 1〜9 切替
+      window.addEventListener(
+        'wheel',
+        (e) => {
+          if (inventoryOpen) return;
+          if (e.deltaY > 0) {
+            selectHotbarSlot(activeSlotIndex + 1);
+          } else if (e.deltaY < 0) {
+            selectHotbarSlot(activeSlotIndex - 1);
+          }
+        },
+        { passive: true }
+      );
+
+      // キーボード押下
+      window.addEventListener('keydown', (e) => {
+        sound.ensureContext();
+
+        // Eキーでインベントリ開閉
+        if (e.code === 'KeyE') {
+          e.preventDefault();
+          toggleInventory();
+          return;
+        }
+
+        // Escでインベントリを閉じる
+        if (e.code === 'Escape' && inventoryOpen) {
+          e.preventDefault();
+          toggleInventory(false);
+          return;
+        }
+
+        // 数字キー 1〜9 でホットバー選択（インベントリ表示中なら選択中ブロックをそのスロットに割り当て）
+        if (e.code.startsWith('Digit')) {
+          const num = parseInt(e.code.replace('Digit', ''), 10);
+          if (num >= 1 && num <= 9) {
+            if (inventoryOpen) {
+              assignBlockToHotbar(num - 1, selectedPaletteBlockId);
+            } else {
+              selectHotbarSlot(num - 1);
+            }
+            return;
+          }
+        }
+
+        if (inventoryOpen) return;
+
+        // Fキーでブロック設置
+        if (e.code === 'KeyF') {
+          e.preventDefault();
+          placeSelectedBlock();
+          return;
+        }
+
+        if (e.code in keys) {
+          keys[e.code] = true;
+          if (e.code === 'Space' || e.code === 'ControlLeft' || e.code === 'ControlRight' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+            e.preventDefault();
+          }
+        }
+      });
+
+      // キーボード離上
+      window.addEventListener('keyup', (e) => {
+        if (e.code in keys) {
+          keys[e.code] = false;
+        }
+      });
+
+      window.addEventListener('blur', () => {
+        for (const k of Object.keys(keys)) {
+          keys[k] = false;
+        }
+        isDraggingLook = false;
+      });
+
+      // サウンド切替ボタン
+      const soundBtn = document.getElementById('sound-toggle-btn');
+      soundBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        sound.enabled = !sound.enabled;
+        soundBtn.textContent = sound.enabled ? '🔊 音: ON' : '🔇 音: OFF';
+      });
+
+      // リサイズ対応
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      // =========================================================================
+      // 10. 物理更新・カメラ追従・HUD更新ループ
+      // =========================================================================
+      const posReadout = document.getElementById('pos-readout');
+      const crouchBadge = document.getElementById('crouch-badge');
+      const sprintBadge = document.getElementById('sprint-badge');
+      const underwaterOverlay = document.getElementById('underwater-overlay');
+
+      let currentEyeHeight = STAND_EYE_HEIGHT;
+      let currentFov = 72;
+      let lastTime = performance.now();
+
+      function updatePlayerAndWorld(dt) {
+        const clampedDt = Math.min(dt, 0.05);
+
+        const wantsCrouch = keys.ShiftLeft || keys.ShiftRight;
+        const wantsSprint = (keys.ControlLeft || keys.ControlRight) && keys.KeyW && !wantsCrouch;
+
+        player.crouching = Boolean(wantsCrouch);
+        player.sprinting = Boolean(wantsSprint);
+
+        crouchBadge.classList.toggle('hidden', !player.crouching);
+        sprintBadge.classList.toggle('hidden', !player.sprinting);
+
+        const inWater = isPlayerInWater();
+        underwaterOverlay.classList.toggle('hidden', !inWater);
+
+        // カメラYaw基準の前後左右ベクトル計算
+        const forwardX = -Math.sin(player.yaw);
+        const forwardZ = -Math.cos(player.yaw);
+        const rightX = Math.cos(player.yaw);
+        const rightZ = -Math.sin(player.yaw);
+
+        let moveForward = 0;
+        let moveRight = 0;
+        if (!inventoryOpen) {
+          if (keys.KeyW) moveForward += 1;
+          if (keys.KeyS) moveForward -= 1;
+          if (keys.KeyD) moveRight += 1;
+          if (keys.KeyA) moveRight -= 1;
+        }
+
+        let wishX = forwardX * moveForward + rightX * moveRight;
+        let wishZ = forwardZ * moveForward + rightZ * moveRight;
+        const wishLen = Math.hypot(wishX, wishZ);
+        if (wishLen > 0) {
+          wishX /= wishLen;
+          wishZ /= wishLen;
+        }
+
+        // 移動速度決定（しゃがみで減速・ダッシュで加速）
+        let baseSpeed = 5.4;
+        if (player.crouching) {
+          baseSpeed = 2.4;
+        } else if (player.sprinting) {
+          baseSpeed = 8.8;
+        }
+        if (inWater) {
+          baseSpeed *= 0.68;
+        }
+
+        player.vel.x = wishX * baseSpeed;
+        player.vel.z = wishZ * baseSpeed;
+
+        // ジャンプ／水中浮上
+        if (!inventoryOpen && keys.Space) {
+          if (inWater) {
+            player.vel.y = Math.max(player.vel.y, 4.2);
+          } else if (player.onGround) {
+            player.vel.y = 7.8;
+            player.onGround = false;
+            sound.playJump();
+          }
+        }
+
+        // 重力
+        if (inWater) {
+          player.vel.y -= 7.5 * clampedDt;
+          player.vel.y = Math.max(player.vel.y, -3.2);
+        } else {
+          player.vel.y -= 21.0 * clampedDt;
+          player.vel.y = Math.max(player.vel.y, -28.0);
+        }
+
+        const height = player.crouching ? CROUCH_HEIGHT : STAND_HEIGHT;
+
+        // X軸移動と衝突
+        const nextX = player.pos.x + player.vel.x * clampedDt;
+        const xTestPos = new THREE.Vector3(nextX, player.pos.y, player.pos.z);
+        if (!collidesAt(xTestPos, height) && !wouldWalkOffEdgeCrouching(nextX, player.pos.z, height)) {
+          player.pos.x = nextX;
+        } else {
+          player.vel.x = 0;
+        }
+
+        // Z軸移動と衝突
+        const nextZ = player.pos.z + player.vel.z * clampedDt;
+        const zTestPos = new THREE.Vector3(player.pos.x, player.pos.y, nextZ);
+        if (!collidesAt(zTestPos, height) && !wouldWalkOffEdgeCrouching(player.pos.x, nextZ, height)) {
+          player.pos.z = nextZ;
+        } else {
+          player.vel.z = 0;
+        }
+
+        // Y軸移動と衝突
+        const prevY = player.pos.y;
+        const nextY = player.pos.y + player.vel.y * clampedDt;
+        const yTestPos = new THREE.Vector3(player.pos.x, nextY, player.pos.z);
+
+        if (!collidesAt(yTestPos, height)) {
+          player.pos.y = nextY;
+          player.onGround = false;
+        } else {
+          if (player.vel.y < 0) {
+            // 着地：地面ブロック上面にスナップ
+            const landedBlockTop = Math.floor(nextY);
+            player.pos.y = landedBlockTop + 1;
+            player.onGround = true;
+          } else if (player.vel.y > 0) {
+            // 天井衝突
+            player.pos.y = prevY;
+          }
+          player.vel.y = 0;
+        }
+
+        // ワールド外落下防止リスポーン
+        if (player.pos.y < -8) {
+          player.pos.copy(spawnPos);
+          player.vel.set(0, 0, 0);
+          showToast('落下したため初期位置に戻りました');
+        }
+
+        // 足音
+        const horizSpeed = Math.hypot(player.vel.x, player.vel.z);
+        if (player.onGround && horizSpeed > 0.8) {
+          player.stepAccumulator += horizSpeed * clampedDt;
+          const stepInterval = player.sprinting ? 2.8 : 2.2;
+          if (player.stepAccumulator >= stepInterval) {
+            player.stepAccumulator = 0;
+            sound.playStep(inWater);
+          }
+        } else {
+          player.stepAccumulator = 0;
+        }
+
+        // 砂ブロックの重力更新
+        updateSandGravity(clampedDt);
+
+        // パーティクル更新
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.life -= clampedDt;
+          if (p.life <= 0) {
+            particleGroup.remove(p.mesh);
+            particles.splice(i, 1);
+            continue;
+          }
+          p.vy -= 12 * clampedDt;
+          p.mesh.position.x += p.vx * clampedDt;
+          p.mesh.position.y += p.vy * clampedDt;
+          p.mesh.position.z += p.vz * clampedDt;
+          p.mesh.scale.setScalar(Math.max(0.1, p.life * 2));
+        }
+
+        // しゃがみ時の視点高さ補間
+        const targetEyeHeight = player.crouching ? CROUCH_EYE_HEIGHT : STAND_EYE_HEIGHT;
+        currentEyeHeight += (targetEyeHeight - currentEyeHeight) * Math.min(1, clampedDt * 16);
+
+        // ダッシュ時のFOV（視野角）補間
+        const targetFov = player.sprinting ? 80 : 72;
+        if (Math.abs(currentFov - targetFov) > 0.05) {
+          currentFov += (targetFov - currentFov) * Math.min(1, clampedDt * 12);
+          camera.fov = currentFov;
+          camera.updateProjectionMatrix();
+        }
+
+        // カメラ位置・回転反映
+        camera.position.set(player.pos.x, player.pos.y + currentEyeHeight, player.pos.z);
+        camera.rotation.y = player.yaw;
+        camera.rotation.x = player.pitch;
+
+        // 視線ターゲット更新
+        updateTargetedBlock();
+
+        // 座標表示更新
+        posReadout.textContent = `X: ${player.pos.x.toFixed(1)} Y: ${player.pos.y.toFixed(1)} Z: ${player.pos.z.toFixed(1)}`;
+      }
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = (now - lastTime) / 1000;
+        lastTime = now;
+        updatePlayerAndWorld(dt);
+        renderer.render(scene, camera);
+      }
+
+      requestAnimationFrame(animate);
+    }
+  </script>
+</body>
+</html>

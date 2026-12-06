@@ -1,0 +1,72 @@
+* {
+    padding: 0;
+    margin: 0;
+}
+
+body {
+    margin: 0;
+    font-family: Meiryo, system-ui;
+    font-size: 20px;
+}
+
+.page-title {
+    text-align: center;
+    font-size: 28px;
+}
+
+h2 {
+    border-left: 5px solid #1AB3FF;
+    background-color: #DFF7FF;
+    padding-left: 15px;
+    font-size: 28px;
+}
+
+h3 {
+    border-left: 5px solid #4F4F4F;
+    padding-left: 15px;
+    font-size: 24px;
+}
+
+a {
+    text-decoration: none;
+    color: #0000ff;
+}
+
+a:hover {
+    text-decoration: underline;
+    color: #ff0000;
+}
+
+a:visited {
+    color: blueviolet;
+}
+
+h1 {
+    font-size: 36px;
+    font-weight: 100;
+}
+
+.red {
+    background-color: #FFA1A1;
+}
+
+.blue {
+    background-color: #98B4FF;
+}
+
+.green {
+    background-color: #95FF94;
+}
+
+.yellow {
+    background-color: #FFF4AF;
+}
+
+.purple {
+    background-color: #C09CFF;
+}
+
+.dekaku {
+    font-size: 32px;
+    font-weight: bold;
+}

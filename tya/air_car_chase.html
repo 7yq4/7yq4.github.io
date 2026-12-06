@@ -1,0 +1,1461 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>飛行艇チェイス・エスケープ</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;900&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: 'M PLUS Rounded 1c', sans-serif;
+      background: #0f172a;
+    }
+    #game-container {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+    .glass-panel {
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%);
+      box-shadow: 0 6px 20px rgba(14, 165, 233, 0.45), inset 0 1px 1px rgba(255, 255, 255, 0.4);
+      transition: transform 0.15s ease, filter 0.15s ease;
+    }
+    .btn-primary:hover {
+      filter: brightness(1.1);
+      transform: translateY(-2px);
+    }
+    .btn-primary:active {
+      transform: translateY(1px);
+    }
+    .btn-danger {
+      background: linear-gradient(135deg, #f97316 0%, #dc2626 100%);
+      box-shadow: 0 6px 20px rgba(220, 38, 38, 0.45), inset 0 1px 1px rgba(255, 255, 255, 0.4);
+      transition: transform 0.15s ease, filter 0.15s ease;
+    }
+    .btn-danger:hover {
+      filter: brightness(1.1);
+      transform: translateY(-2px);
+    }
+    .btn-danger:active {
+      transform: translateY(1px);
+    }
+    @keyframes pulseWarning {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.4; transform: scale(1.06); }
+    }
+    .warning-blink {
+      animation: pulseWarning 0.55s infinite ease-in-out;
+    }
+    .touch-btn {
+      background: rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(6px);
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      border-radius: 9999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      font-weight: 900;
+      touch-action: manipulation;
+    }
+    .touch-btn:active, .touch-btn.active {
+      background: rgba(56, 189, 248, 0.55);
+      border-color: #7dd3fc;
+      transform: scale(0.94);
+    }
+  </style>
+</head>
+<body>
+  <div id="game-container">
+    <!-- 3D描画キャンバス -->
+    <canvas id="game-canvas"></canvas>
+
+    <!-- 上部HUD (プレイ中) -->
+    <div id="hud" class="hidden absolute top-0 left-0 right-0 p-3 sm:p-5 flex flex-wrap items-start justify-between gap-2 pointer-events-none z-10">
+      <!-- 逃げた距離 -->
+      <div class="glass-panel rounded-2xl px-4 py-2.5 sm:px-5 sm:py-3 text-white">
+        <div class="text-xs sm:text-sm text-sky-300 font-bold tracking-wider">逃げた距離</div>
+        <div class="text-2xl sm:text-4xl font-black tabular-nums tracking-tight">
+          <span id="distance-display">0</span><span class="text-base sm:text-xl ml-1 text-sky-200">m</span>
+        </div>
+      </div>
+
+      <!-- 中央警告アラート -->
+      <div id="missile-warning" class="hidden glass-panel border-red-500/80 bg-red-950/75 rounded-2xl px-4 py-2 text-center warning-blink">
+        <div class="text-red-300 font-black text-sm sm:text-base tracking-widest">ミサイル接近中！</div>
+      </div>
+
+      <!-- 右上：追手の数・撃破数・サウンド切替 -->
+      <div class="flex items-center gap-2 sm:gap-3 pointer-events-auto">
+        <div class="glass-panel rounded-2xl px-3.5 py-2 sm:px-4 sm:py-2.5 text-white text-right">
+          <div class="flex items-center justify-end gap-3 sm:gap-4">
+            <div>
+              <div class="text-[11px] sm:text-xs text-amber-300 font-bold">追手の飛行艇</div>
+              <div class="text-lg sm:text-2xl font-black text-amber-400 tabular-nums"><span id="pursuer-count">1</span><span class="text-xs ml-0.5">機</span></div>
+            </div>
+            <div class="h-7 w-px bg-white/20"></div>
+            <div>
+              <div class="text-[11px] sm:text-xs text-emerald-300 font-bold">障害物で撃破</div>
+              <div class="text-lg sm:text-2xl font-black text-emerald-400 tabular-nums"><span id="destroyed-count">0</span><span class="text-xs ml-0.5">機</span></div>
+            </div>
+          </div>
+        </div>
+
+        <button id="mute-btn" class="glass-panel rounded-2xl p-3 text-white hover:bg-white/15 transition" title="音声オン/オフ">
+          <svg id="icon-sound-on" class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM15.54 8.46a5 5 0 010 7.07M19.07 4.93a10 10 0 010 14.14"/>
+          </svg>
+          <svg id="icon-sound-off" class="w-6 h-6 hidden text-slate-400" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M11 5L6 9H2v6h4l5 4V5zM23 9l-6 6M17 9l6 6"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- スタート画面オーバーレイ -->
+    <div id="start-screen" class="absolute inset-0 flex items-center justify-center p-4 bg-slate-950/55 backdrop-blur-sm z-20">
+      <div class="glass-panel rounded-3xl max-w-lg w-full p-6 sm:p-8 text-center text-white">
+        <div class="inline-block px-3 py-1 rounded-full bg-sky-500/25 border border-sky-400/40 text-sky-300 text-xs sm:text-sm font-bold mb-3">
+          3D 飛行艇エスケープアクション
+        </div>
+        <h1 class="text-3xl sm:text-4xl font-black tracking-tight mb-3 bg-gradient-to-r from-white via-sky-100 to-sky-300 bg-clip-text text-transparent">
+          飛行艇チェイス・エスケープ
+        </h1>
+        <p class="text-slate-200 text-sm sm:text-base leading-relaxed mb-6">
+          後方から迫る追手の飛行艇とミサイルから逃げ切れ！<br>
+          点在する岩礁や水上ゲートをギリギリでかわし、<br>
+          <span class="text-amber-300 font-bold">追手やミサイルを障害物に激突させて爆破</span>しよう！
+        </p>
+
+        <!-- 操作説明ボックス -->
+        <div class="bg-slate-900/70 rounded-2xl p-4 mb-6 border border-white/10 text-left space-y-2.5 text-xs sm:text-sm">
+          <div class="font-bold text-sky-300 flex items-center gap-2">
+            <span>🎮 操作方法（矢印キー）</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-slate-200">
+            <div class="flex items-center gap-2">
+              <kbd class="px-2 py-1 bg-slate-800 border border-slate-600 rounded-lg font-mono font-bold text-xs">←</kbd>
+              <kbd class="px-2 py-1 bg-slate-800 border border-slate-600 rounded-lg font-mono font-bold text-xs">→</kbd>
+              <span>左右旋回・バンク</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <kbd class="px-2 py-1 bg-slate-800 border border-slate-600 rounded-lg font-mono font-bold text-xs">↑</kbd>
+              <kbd class="px-2 py-1 bg-slate-800 border border-slate-600 rounded-lg font-mono font-bold text-xs">↓</kbd>
+              <span>上昇・下降</span>
+            </div>
+          </div>
+          <div class="text-slate-400 text-xs pt-1 border-t border-white/10">
+            ※ 左右には透明な境界壁があります。時間経過で追手が増えます。
+          </div>
+        </div>
+
+        <button id="start-btn" class="btn-primary w-full py-4 rounded-2xl text-white font-black text-lg sm:text-xl tracking-wider cursor-pointer">
+          フライト開始
+        </button>
+      </div>
+    </div>
+
+    <!-- ゲームオーバー画面オーバーレイ -->
+    <div id="gameover-screen" class="hidden absolute inset-0 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-sm z-20">
+      <div class="glass-panel rounded-3xl max-w-md w-full p-6 sm:p-8 text-center text-white border-red-500/40">
+        <div class="inline-block px-3.5 py-1 rounded-full bg-red-500/25 border border-red-400/50 text-red-300 text-xs sm:text-sm font-bold mb-2">
+          GAME OVER
+        </div>
+        <h2 class="text-3xl sm:text-4xl font-black text-white mb-2">撃墜・大破！</h2>
+        <p id="gameover-reason" class="text-red-300 font-bold text-sm sm:text-base mb-6">
+          追手のミサイルが命中しました
+        </p>
+
+        <div class="bg-slate-900/80 rounded-2xl p-5 mb-6 border border-white/10 space-y-4">
+          <div>
+            <div class="text-xs sm:text-sm text-sky-300 font-bold mb-1">逃げ切った距離（スタート 0m）</div>
+            <div class="text-4xl sm:text-5xl font-black text-white tabular-nums">
+              <span id="final-distance">0</span><span class="text-xl ml-1 text-sky-300">m</span>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-3 pt-3 border-t border-white/10 text-center">
+            <div>
+              <div class="text-xs text-slate-400">ハイスコア</div>
+              <div class="text-lg font-black text-amber-300 tabular-nums"><span id="best-distance">0</span>m</div>
+            </div>
+            <div>
+              <div class="text-xs text-slate-400">障害物で撃破した追手</div>
+              <div class="text-lg font-black text-emerald-400 tabular-nums"><span id="final-destroyed">0</span>機</div>
+            </div>
+          </div>
+        </div>
+
+        <button id="retry-btn" class="btn-danger w-full py-4 rounded-2xl text-white font-black text-lg sm:text-xl tracking-wider cursor-pointer">
+          リトライ
+        </button>
+      </div>
+    </div>
+
+    <!-- モバイル・タッチ用操作パッド -->
+    <div id="touch-controls" class="hidden sm:hidden fixed bottom-5 left-4 right-4 flex justify-between items-end pointer-events-none z-10">
+      <div class="flex gap-3 pointer-events-auto">
+        <button id="btn-left" class="touch-btn w-16 h-16 text-2xl">←</button>
+        <button id="btn-right" class="touch-btn w-16 h-16 text-2xl">→</button>
+      </div>
+      <div class="flex flex-col gap-3 pointer-events-auto">
+        <button id="btn-up" class="touch-btn w-16 h-16 text-2xl">↑</button>
+        <button id="btn-down" class="touch-btn w-16 h-16 text-2xl">↓</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    class SoundEngine {
+      constructor() {
+        this.ctx = null;
+        this.muted = false;
+        this.engineOsc = null;
+        this.engineGain = null;
+        this.initialized = false;
+      }
+
+      init() {
+        if (this.initialized) return;
+        try {
+          const AudioContext = window.AudioContext || window.webkitAudioContext;
+          this.ctx = new AudioContext();
+          this.initialized = true;
+          this.setupEngineHum();
+        } catch (e) {
+          console.warn('Web Audio API not supported:', e);
+        }
+      }
+
+      setupEngineHum() {
+        if (!this.ctx) return;
+        this.engineOsc = this.ctx.createOscillator();
+        this.engineGain = this.ctx.createGain();
+        const filter = this.ctx.createBiquadFilter();
+
+        this.engineOsc.type = 'sawtooth';
+        this.engineOsc.frequency.value = 68;
+
+        filter.type = 'lowpass';
+        filter.frequency.value = 180;
+
+        this.engineGain.gain.value = 0.0;
+
+        this.engineOsc.connect(filter);
+        filter.connect(this.engineGain);
+        this.engineGain.connect(this.ctx.destination);
+        this.engineOsc.start();
+      }
+
+      setEngineActive(active, pitchBoost = 0) {
+        if (!this.ctx || !this.engineGain) return;
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+        const now = this.ctx.currentTime;
+        if (active && !this.muted) {
+          this.engineGain.gain.setTargetAtTime(0.055, now, 0.1);
+          this.engineOsc.frequency.setTargetAtTime(68 + pitchBoost * 18, now, 0.1);
+        } else {
+          this.engineGain.gain.setTargetAtTime(0.0, now, 0.1);
+        }
+      }
+
+      toggleMute() {
+        this.muted = !this.muted;
+        if (this.muted && this.engineGain && this.ctx) {
+          this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
+        }
+        return this.muted;
+      }
+
+      playMissileLaunch() {
+        if (!this.ctx || this.muted) return;
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+        const now = this.ctx.currentTime;
+
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(520, now);
+        osc.frequency.exponentialRampToValueAtTime(140, now + 0.35);
+
+        gain.gain.setValueAtTime(0.14, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.36);
+      }
+
+      playWallBump() {
+        if (!this.ctx || this.muted) return;
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+        const now = this.ctx.currentTime;
+
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(210, now);
+        osc.frequency.exponentialRampToValueAtTime(75, now + 0.16);
+
+        gain.gain.setValueAtTime(0.16, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.17);
+      }
+
+      playExplosion(isBig = false) {
+        if (!this.ctx || this.muted) return;
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+        const now = this.ctx.currentTime;
+        const duration = isBig ? 1.1 : 0.65;
+
+        const bufferSize = this.ctx.sampleRate * duration;
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * (duration * 0.32)));
+        }
+
+        const noise = this.ctx.createBufferSource();
+        noise.buffer = buffer;
+
+        const filter = this.ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(isBig ? 750 : 600, now);
+        filter.frequency.exponentialRampToValueAtTime(70, now + duration);
+
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(isBig ? 0.38 : 0.25, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+        noise.connect(filter);
+        filter.connect(gain);
+        gain.connect(this.ctx.destination);
+
+        noise.start(now);
+        noise.stop(now + duration);
+      }
+    }
+
+    class FlyingBoatEscapeGame {
+      constructor() {
+        this.canvas = document.getElementById('game-canvas');
+        this.sound = new SoundEngine();
+
+        // 左右の透明な壁のX座標（-55 〜 +55）
+        this.wallLimitX = 55;
+        this.wallBounceCooldown = 0;
+
+        this.hudEl = document.getElementById('hud');
+        this.startScreenEl = document.getElementById('start-screen');
+        this.gameoverScreenEl = document.getElementById('gameover-screen');
+        this.touchControlsEl = document.getElementById('touch-controls');
+        this.distanceDisplayEl = document.getElementById('distance-display');
+        this.pursuerCountEl = document.getElementById('pursuer-count');
+        this.destroyedCountEl = document.getElementById('destroyed-count');
+        this.missileWarningEl = document.getElementById('missile-warning');
+        this.finalDistanceEl = document.getElementById('final-distance');
+        this.bestDistanceEl = document.getElementById('best-distance');
+        this.finalDestroyedEl = document.getElementById('final-destroyed');
+        this.gameoverReasonEl = document.getElementById('gameover-reason');
+
+        this.state = 'START';
+        this.startZ = 0;
+        this.escapedDistance = 0;
+        this.bestDistance = 0;
+        this.destroyedPursuers = 0;
+        this.elapsedTime = 0;
+        this.spawnTimer = 0;
+        this.shakeIntensity = 0;
+
+        this.keys = {
+          ArrowLeft: false,
+          ArrowRight: false,
+          ArrowUp: false,
+          ArrowDown: false
+        };
+
+        this.obstacles = [];
+        this.pursuers = [];
+        this.missiles = [];
+        this.particles = [];
+        this.waterWakes = [];
+
+        this.initThree();
+        this.createEnvironment();
+        this.createPlayerBoat();
+        this.setupEvents();
+        this.resetWorldForPreview();
+      }
+
+      initThree() {
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color(0x6ec6ff);
+        this.scene.fog = new THREE.FogExp2(0x8fd3ff, 0.0036);
+
+        this.camera = new THREE.PerspectiveCamera(
+          62,
+          window.innerWidth / window.innerHeight,
+          0.5,
+          650
+        );
+
+        this.renderer = new THREE.WebGLRenderer({
+          canvas: this.canvas,
+          antialias: true,
+          powerPreference: 'high-performance'
+        });
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+        const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x0284c7, 0.85);
+        this.scene.add(hemiLight);
+
+        this.dirLight = new THREE.DirectionalLight(0xfffbeb, 1.15);
+        this.dirLight.position.set(60, 110, 40);
+        this.dirLight.castShadow = true;
+        this.dirLight.shadow.mapSize.width = 1024;
+        this.dirLight.shadow.mapSize.height = 1024;
+        this.dirLight.shadow.camera.near = 10;
+        this.dirLight.shadow.camera.far = 300;
+        const d = 95;
+        this.dirLight.shadow.camera.left = -d;
+        this.dirLight.shadow.camera.right = d;
+        this.dirLight.shadow.camera.top = d;
+        this.dirLight.shadow.camera.bottom = -d;
+        this.scene.add(this.dirLight);
+        this.scene.add(this.dirLight.target);
+      }
+
+      createEnvironment() {
+        const waterGeo = new THREE.PlaneGeometry(1600, 1600, 32, 32);
+        waterGeo.rotateX(-Math.PI / 2);
+        const waterMat = new THREE.MeshPhongMaterial({
+          color: 0x0284c7,
+          emissive: 0x0369a1,
+          emissiveIntensity: 0.25,
+          specular: 0xe0f2fe,
+          shininess: 85,
+          flatShading: true
+        });
+        this.waterMesh = new THREE.Mesh(waterGeo, waterMat);
+        this.waterMesh.receiveShadow = true;
+        this.scene.add(this.waterMesh);
+
+        this.gridHelper = new THREE.GridHelper(1600, 80, 0x38bdf8, 0x0ea5e9);
+        this.gridHelper.position.y = 0.08;
+        this.gridHelper.material.transparent = true;
+        this.gridHelper.material.opacity = 0.22;
+        this.scene.add(this.gridHelper);
+
+        // 左右の透明な壁（うっすら見える半透明バリア＋水面の境界ライン）
+        this.createInvisibleWalls();
+
+        this.startGateGroup = new THREE.Group();
+        const buoyGeo = new THREE.CylinderGeometry(1.2, 1.5, 8, 12);
+        const buoyMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.3 });
+        const leftBuoy = new THREE.Mesh(buoyGeo, buoyMat);
+        leftBuoy.position.set(-18, 4, 0);
+        const rightBuoy = new THREE.Mesh(buoyGeo, buoyMat);
+        rightBuoy.position.set(18, 4, 0);
+
+        const bannerGeo = new THREE.BoxGeometry(38, 1.4, 0.6);
+        const bannerMat = new THREE.MeshStandardMaterial({ color: 0xef4444 });
+        const banner = new THREE.Mesh(bannerGeo, bannerMat);
+        banner.position.set(0, 7.5, 0);
+
+        this.startGateGroup.add(leftBuoy, rightBuoy, banner);
+        this.scene.add(this.startGateGroup);
+
+        this.clouds = [];
+        const cloudGeo = new THREE.DodecahedronGeometry(6, 1);
+        const cloudMat = new THREE.MeshLambertMaterial({
+          color: 0xffffff,
+          transparent: true,
+          opacity: 0.85
+        });
+        for (let i = 0; i < 28; i++) {
+          const cloud = new THREE.Group();
+          const puffs = 2 + Math.floor(Math.random() * 3);
+          for (let j = 0; j < puffs; j++) {
+            const m = new THREE.Mesh(cloudGeo, cloudMat);
+            m.position.set(j * 5 - 4, (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 4);
+            m.scale.set(1 + Math.random() * 0.8, 0.6 + Math.random() * 0.3, 0.9 + Math.random() * 0.5);
+            cloud.add(m);
+          }
+          cloud.position.set(
+            (Math.random() - 0.5) * 420,
+            42 + Math.random() * 35,
+            -Math.random() * 500
+          );
+          this.scene.add(cloud);
+          this.clouds.push(cloud);
+        }
+      }
+
+      /**
+       * 左右の透明な壁メッシュを生成
+       */
+      createInvisibleWalls() {
+        const wallLength = 560;
+        const wallHeight = 36;
+        const wallGeo = new THREE.PlaneGeometry(wallLength, wallHeight);
+        wallGeo.rotateY(Math.PI / 2);
+
+        this.wallMat = new THREE.MeshBasicMaterial({
+          color: 0x7dd3fc,
+          transparent: true,
+          opacity: 0.08,
+          side: THREE.DoubleSide,
+          depthWrite: false
+        });
+
+        this.leftWallMesh = new THREE.Mesh(wallGeo, this.wallMat);
+        this.leftWallMesh.position.set(-this.wallLimitX, wallHeight / 2, -200);
+        this.scene.add(this.leftWallMesh);
+
+        this.rightWallMesh = new THREE.Mesh(wallGeo, this.wallMat);
+        this.rightWallMesh.position.set(this.wallLimitX, wallHeight / 2, -200);
+        this.scene.add(this.rightWallMesh);
+
+        // 水面上の境界ライン（壁の位置をわかりやすく示す薄いガイド）
+        const lineGeo = new THREE.BoxGeometry(0.35, 0.16, wallLength);
+        const lineMat = new THREE.MeshBasicMaterial({
+          color: 0xbae6fd,
+          transparent: true,
+          opacity: 0.35
+        });
+
+        this.leftLineMesh = new THREE.Mesh(lineGeo, lineMat);
+        this.leftLineMesh.position.set(-this.wallLimitX, 0.12, -200);
+        this.scene.add(this.leftLineMesh);
+
+        this.rightLineMesh = new THREE.Mesh(lineGeo, lineMat);
+        this.rightLineMesh.position.set(this.wallLimitX, 0.12, -200);
+        this.scene.add(this.rightLineMesh);
+      }
+
+      buildFlyingBoatMesh(isEnemy = false) {
+        const group = new THREE.Group();
+
+        const primaryColor = isEnemy ? 0xdc2626 : 0xf8fafc;
+        const accentColor = isEnemy ? 0x1e293b : 0x0284c7;
+        const trimColor = isEnemy ? 0xfacc15 : 0xf97316;
+
+        const hullMat = new THREE.MeshStandardMaterial({
+          color: primaryColor,
+          roughness: 0.35,
+          metalness: 0.2
+        });
+        const accentMat = new THREE.MeshStandardMaterial({
+          color: accentColor,
+          roughness: 0.4,
+          metalness: 0.3
+        });
+        const trimMat = new THREE.MeshStandardMaterial({
+          color: trimColor,
+          roughness: 0.3
+        });
+
+        const fuselageGeo = new THREE.BoxGeometry(1.7, 1.3, 5.4);
+        const fuselage = new THREE.Mesh(fuselageGeo, hullMat);
+        fuselage.position.set(0, 0.3, 0);
+        fuselage.castShadow = true;
+        group.add(fuselage);
+
+        const noseGeo = new THREE.ConeGeometry(1.15, 2.2, 4);
+        noseGeo.rotateX(-Math.PI / 2);
+        noseGeo.rotateY(Math.PI / 4);
+        const nose = new THREE.Mesh(noseGeo, trimMat);
+        nose.position.set(0, 0.25, -3.7);
+        nose.castShadow = true;
+        group.add(nose);
+
+        const keelGeo = new THREE.BoxGeometry(1.3, 0.55, 5.0);
+        const keel = new THREE.Mesh(keelGeo, accentMat);
+        keel.position.set(0, -0.45, -0.1);
+        group.add(keel);
+
+        const canopyGeo = new THREE.BoxGeometry(1.25, 0.75, 2.0);
+        const canopyMat = new THREE.MeshPhongMaterial({
+          color: isEnemy ? 0xfef08a : 0x38bdf8,
+          emissive: isEnemy ? 0x854d0e : 0x0369a1,
+          shininess: 100
+        });
+        const canopy = new THREE.Mesh(canopyGeo, canopyMat);
+        canopy.position.set(0, 1.15, -0.7);
+        group.add(canopy);
+
+        const wingGeo = new THREE.BoxGeometry(8.6, 0.22, 1.65);
+        const wing = new THREE.Mesh(wingGeo, hullMat);
+        wing.position.set(0, 1.35, -0.1);
+        wing.castShadow = true;
+        group.add(wing);
+
+        const floatGeo = new THREE.BoxGeometry(0.55, 0.5, 2.1);
+        const leftFloat = new THREE.Mesh(floatGeo, trimMat);
+        leftFloat.position.set(-3.7, 0.45, -0.1);
+        const rightFloat = new THREE.Mesh(floatGeo, trimMat);
+        rightFloat.position.set(3.7, 0.45, -0.1);
+        group.add(leftFloat, rightFloat);
+
+        const propellers = [];
+        [-1.85, 1.85].forEach((xPos) => {
+          const nacelleGeo = new THREE.CylinderGeometry(0.36, 0.42, 1.4, 10);
+          nacelleGeo.rotateX(Math.PI / 2);
+          const nacelle = new THREE.Mesh(nacelleGeo, accentMat);
+          nacelle.position.set(xPos, 1.55, -0.55);
+          group.add(nacelle);
+
+          const propGeo = new THREE.BoxGeometry(1.5, 0.14, 0.06);
+          const propMat = new THREE.MeshBasicMaterial({ color: 0x1e293b });
+          const prop = new THREE.Mesh(propGeo, propMat);
+          prop.position.set(xPos, 1.55, -1.3);
+          group.add(prop);
+          propellers.push(prop);
+        });
+
+        const vTailGeo = new THREE.BoxGeometry(0.22, 1.8, 1.3);
+        const vTail = new THREE.Mesh(vTailGeo, trimMat);
+        vTail.position.set(0, 1.4, 2.2);
+        group.add(vTail);
+
+        const hTailGeo = new THREE.BoxGeometry(3.2, 0.18, 0.9);
+        const hTail = new THREE.Mesh(hTailGeo, accentMat);
+        hTail.position.set(0, 1.75, 2.25);
+        group.add(hTail);
+
+        group.userData.propellers = propellers;
+        return group;
+      }
+
+      createPlayerBoat() {
+        this.playerMesh = this.buildFlyingBoatMesh(false);
+        this.scene.add(this.playerMesh);
+
+        this.player = {
+          pos: new THREE.Vector3(0, 5.5, 0),
+          vel: new THREE.Vector3(0, 0, -52),
+          yaw: 0,
+          roll: 0,
+          pitch: 0,
+          forwardSpeed: 54,
+          lateralSpeed: 34,
+          verticalSpeed: 24,
+          radius: 2.3
+        };
+      }
+
+      resetWorldForPreview() {
+        this.clearEntities();
+        this.player.pos.set(0, 5.5, 0);
+        this.player.yaw = 0;
+        this.player.roll = 0;
+        this.player.pitch = 0;
+        this.playerMesh.position.copy(this.player.pos);
+        this.playerMesh.rotation.set(0, 0, 0);
+
+        for (let i = 1; i <= 14; i++) {
+          this.spawnObstacleRow(-i * 36);
+        }
+        this.spawnPursuer(18, -10);
+        this.spawnPursuer(22, 10);
+
+        this.updateEnvironmentAndObstacles();
+        this.updateCamera(1.0);
+        this.renderer.render(this.scene, this.camera);
+      }
+
+      startGame() {
+        this.sound.init();
+        this.sound.setEngineActive(true, 0);
+
+        this.clearEntities();
+
+        this.state = 'PLAYING';
+        this.startZ = 0;
+        this.escapedDistance = 0;
+        this.destroyedPursuers = 0;
+        this.elapsedTime = 0;
+        this.spawnTimer = 0;
+        this.shakeIntensity = 0;
+        this.wallBounceCooldown = 0;
+
+        this.player.pos.set(0, 5.5, 0);
+        this.player.yaw = 0;
+        this.player.roll = 0;
+        this.player.pitch = 0;
+        this.player.forwardSpeed = 54;
+        this.playerMesh.visible = true;
+        this.playerMesh.position.copy(this.player.pos);
+        this.playerMesh.rotation.set(0, 0, 0);
+
+        this.startGateGroup.position.set(0, 0, 0);
+
+        for (let z = -55; z >= -480; z -= 34) {
+          this.spawnObstacleRow(z);
+        }
+
+        this.spawnPursuer(24, -8);
+        this.spawnPursuer(29, 9);
+
+        this.startScreenEl.classList.add('hidden');
+        this.gameoverScreenEl.classList.add('hidden');
+        this.hudEl.classList.remove('hidden');
+        this.touchControlsEl.classList.remove('hidden');
+        this.missileWarningEl.classList.add('hidden');
+
+        this.updateHUD();
+      }
+
+      clearEntities() {
+        this.obstacles.forEach(o => this.scene.remove(o.mesh));
+        this.pursuers.forEach(p => this.scene.remove(p.mesh));
+        this.missiles.forEach(m => this.scene.remove(m.mesh));
+        this.particles.forEach(pt => this.scene.remove(pt.mesh));
+        this.waterWakes.forEach(w => this.scene.remove(w.mesh));
+
+        this.obstacles = [];
+        this.pursuers = [];
+        this.missiles = [];
+        this.particles = [];
+        this.waterWakes = [];
+      }
+
+      spawnObstacleRow(zPos) {
+        const count = 1 + Math.floor(Math.random() * 2);
+        const usableHalfWidth = this.wallLimitX - 5;
+
+        for (let i = 0; i < count; i++) {
+          const xPos = (Math.random() * 2 - 1) * usableHalfWidth;
+          const typeRoll = Math.random();
+
+          if (typeRoll < 0.5) {
+            const radius = 3.8 + Math.random() * 3.5;
+            const height = 14 + Math.random() * 18;
+            const geo = new THREE.ConeGeometry(radius, height, 7);
+            const mat = new THREE.MeshStandardMaterial({
+              color: 0x475569,
+              roughness: 0.9,
+              flatShading: true
+            });
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.set(xPos, height / 2 - 1, zPos + (Math.random() - 0.5) * 12);
+            mesh.rotation.y = Math.random() * Math.PI;
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+
+            const capGeo = new THREE.ConeGeometry(radius * 0.55, height * 0.35, 7);
+            const capMat = new THREE.MeshStandardMaterial({ color: 0x15803d, flatShading: true });
+            const cap = new THREE.Mesh(capGeo, capMat);
+            cap.position.y = height * 0.34;
+            mesh.add(cap);
+
+            this.scene.add(mesh);
+            this.obstacles.push({
+              mesh,
+              pos: mesh.position,
+              type: 'ROCK',
+              radius: radius * 0.72,
+              minY: 0,
+              maxY: height - 1.5
+            });
+          } else if (typeRoll < 0.82) {
+            const radius = 2.6 + Math.random() * 1.4;
+            const height = 18 + Math.random() * 14;
+            const group = new THREE.Group();
+
+            const towerGeo = new THREE.CylinderGeometry(radius * 0.75, radius, height, 10);
+            const towerMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5 });
+            const tower = new THREE.Mesh(towerGeo, towerMat);
+            tower.position.y = height / 2;
+            tower.castShadow = true;
+            group.add(tower);
+
+            const stripeGeo = new THREE.CylinderGeometry(radius * 0.86, radius * 0.92, height * 0.25, 10);
+            const stripeMat = new THREE.MeshStandardMaterial({ color: 0xef4444 });
+            const stripe = new THREE.Mesh(stripeGeo, stripeMat);
+            stripe.position.y = height * 0.6;
+            group.add(stripe);
+
+            group.position.set(xPos, 0, zPos + (Math.random() - 0.5) * 10);
+            this.scene.add(group);
+
+            this.obstacles.push({
+              mesh: group,
+              pos: group.position,
+              type: 'TOWER',
+              radius: radius * 0.9,
+              minY: 0,
+              maxY: height
+            });
+          } else {
+            const radius = 3.5;
+            const height = 8.5;
+            const geo = new THREE.DodecahedronGeometry(radius, 0);
+            const mat = new THREE.MeshStandardMaterial({
+              color: 0xf59e0b,
+              roughness: 0.4,
+              flatShading: true
+            });
+            const mesh = new THREE.Mesh(geo, mat);
+            mesh.position.set(xPos, 3.2, zPos);
+            mesh.castShadow = true;
+            this.scene.add(mesh);
+
+            this.obstacles.push({
+              mesh,
+              pos: mesh.position,
+              type: 'BUOY',
+              radius: radius * 0.85,
+              minY: 0,
+              maxY: height
+            });
+          }
+        }
+      }
+
+      spawnPursuer(distBehind = 26, offsetX = null) {
+        const mesh = this.buildFlyingBoatMesh(true);
+        const maxX = this.wallLimitX - 5;
+        const rawX = offsetX !== null ? offsetX : (Math.random() - 0.5) * 26;
+        const x = THREE.MathUtils.clamp(this.player.pos.x + rawX, -maxX, maxX);
+        const y = Math.max(3.0, Math.min(18, this.player.pos.y + (Math.random() - 0.5) * 6));
+        const z = this.player.pos.z + distBehind;
+
+        mesh.position.set(x, y, z);
+        this.scene.add(mesh);
+
+        this.pursuers.push({
+          mesh,
+          pos: mesh.position,
+          vel: new THREE.Vector3(0, 0, -this.player.forwardSpeed),
+          radius: 2.3,
+          fireCooldown: 2.2 + Math.random() * 2.5,
+          dodgeBias: (Math.random() < 0.5 ? -1 : 1) * (0.4 + Math.random() * 0.6),
+          wobblePhase: Math.random() * Math.PI * 2
+        });
+      }
+
+      fireMissile(pursuer) {
+        const group = new THREE.Group();
+
+        const bodyGeo = new THREE.CylinderGeometry(0.22, 0.26, 2.4, 8);
+        bodyGeo.rotateX(Math.PI / 2);
+        const bodyMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.5 });
+        const body = new THREE.Mesh(bodyGeo, bodyMat);
+        group.add(body);
+
+        const headGeo = new THREE.ConeGeometry(0.24, 0.65, 8);
+        headGeo.rotateX(-Math.PI / 2);
+        const headMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+        const head = new THREE.Mesh(headGeo, headMat);
+        head.position.z = -1.5;
+        group.add(head);
+
+        const flameGeo = new THREE.SphereGeometry(0.32, 6, 6);
+        const flameMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+        const flame = new THREE.Mesh(flameGeo, flameMat);
+        flame.position.z = 1.3;
+        group.add(flame);
+
+        group.position.copy(pursuer.pos);
+        group.position.z -= 2.2;
+        this.scene.add(group);
+
+        const targetPos = this.player.pos.clone();
+        targetPos.z -= 12;
+        const dir = targetPos.sub(group.position).normalize();
+
+        this.missiles.push({
+          mesh: group,
+          pos: group.position,
+          dir,
+          speed: this.player.forwardSpeed + 26,
+          life: 4.5,
+          radius: 1.0,
+          smokeTimer: 0
+        });
+
+        this.sound.playMissileLaunch();
+      }
+
+      spawnExplosion(position, colorHex = 0xf97316, isAircraft = true) {
+        this.sound.playExplosion(isAircraft);
+        if (isAircraft) {
+          this.shakeIntensity = Math.min(1.4, this.shakeIntensity + 0.65);
+        }
+
+        const flashGeo = new THREE.SphereGeometry(isAircraft ? 3.5 : 2.0, 10, 10);
+        const flashMat = new THREE.MeshBasicMaterial({
+          color: 0xfef08a,
+          transparent: true,
+          opacity: 0.95
+        });
+        const flashMesh = new THREE.Mesh(flashGeo, flashMat);
+        flashMesh.position.copy(position);
+        this.scene.add(flashMesh);
+        this.particles.push({
+          mesh: flashMesh,
+          vel: new THREE.Vector3(0, 0, 0),
+          rotVel: new THREE.Vector3(0, 0, 0),
+          life: 0.25,
+          maxLife: 0.25,
+          isFlash: true
+        });
+
+        const pieceCount = isAircraft ? 28 : 14;
+        const debrisColors = isAircraft
+          ? [0xdc2626, 0x1e293b, 0xfacc15, 0xf97316, 0x94a3b8]
+          : [0xf97316, 0xfacc15, 0x64748b];
+
+        for (let i = 0; i < pieceCount; i++) {
+          const size = isAircraft ? (0.4 + Math.random() * 0.85) : (0.25 + Math.random() * 0.45);
+          const geo = i % 2 === 0
+            ? new THREE.BoxGeometry(size * 1.4, size * 0.3, size)
+            : new THREE.TetrahedronGeometry(size * 0.8);
+          const mat = new THREE.MeshStandardMaterial({
+            color: debrisColors[i % debrisColors.length],
+            emissive: i % 3 === 0 ? 0xea580c : 0x000000,
+            roughness: 0.6
+          });
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.position.copy(position);
+          this.scene.add(mesh);
+
+          const speed = (isAircraft ? 16 : 10) + Math.random() * 24;
+          const theta = Math.random() * Math.PI * 2;
+          const phi = Math.random() * Math.PI;
+
+          this.particles.push({
+            mesh,
+            vel: new THREE.Vector3(
+              Math.sin(phi) * Math.cos(theta) * speed,
+              Math.abs(Math.cos(phi)) * speed * 0.9 + 5,
+              Math.sin(phi) * Math.sin(theta) * speed - this.player.forwardSpeed * 0.35
+            ),
+            rotVel: new THREE.Vector3(
+              (Math.random() - 0.5) * 14,
+              (Math.random() - 0.5) * 14,
+              (Math.random() - 0.5) * 14
+            ),
+            life: 0.8 + Math.random() * 0.7,
+            maxLife: 1.5,
+            gravity: 24
+          });
+        }
+      }
+
+      spawnSmokeTrail(pos, isWaterSplash = false) {
+        const geo = new THREE.SphereGeometry(isWaterSplash ? 0.55 : 0.35, 6, 6);
+        const mat = new THREE.MeshBasicMaterial({
+          color: isWaterSplash ? 0xe0f2fe : 0xdbeafe,
+          transparent: true,
+          opacity: isWaterSplash ? 0.65 : 0.5
+        });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.copy(pos);
+        this.scene.add(mesh);
+
+        this.particles.push({
+          mesh,
+          vel: new THREE.Vector3(
+            (Math.random() - 0.5) * 2,
+            isWaterSplash ? 2.5 : 0.6,
+            (Math.random() - 0.5) * 2
+          ),
+          rotVel: new THREE.Vector3(0, 0, 0),
+          life: 0.45,
+          maxLife: 0.45,
+          isSmoke: true
+        });
+      }
+
+      triggerGameOver(reasonText) {
+        if (this.state !== 'PLAYING') return;
+        this.state = 'GAMEOVER';
+        this.sound.setEngineActive(false);
+
+        this.spawnExplosion(this.player.pos, 0xf97316, true);
+        this.playerMesh.visible = false;
+
+        const distInt = Math.floor(this.escapedDistance);
+        if (distInt > this.bestDistance) {
+          this.bestDistance = distInt;
+        }
+
+        this.gameoverReasonEl.textContent = reasonText;
+        this.finalDistanceEl.textContent = distInt.toLocaleString();
+        this.bestDistanceEl.textContent = this.bestDistance.toLocaleString();
+        this.finalDestroyedEl.textContent = this.destroyedPursuers;
+
+        this.hudEl.classList.add('hidden');
+        this.touchControlsEl.classList.add('hidden');
+        this.missileWarningEl.classList.add('hidden');
+        this.gameoverScreenEl.classList.remove('hidden');
+      }
+
+      updatePlayer(dt) {
+        if (this.wallBounceCooldown > 0) {
+          this.wallBounceCooldown -= dt;
+        }
+
+        let turnInput = 0;
+        if (this.keys.ArrowLeft) turnInput -= 1;
+        if (this.keys.ArrowRight) turnInput += 1;
+
+        let climbInput = 0;
+        if (this.keys.ArrowUp) climbInput += 1;
+        if (this.keys.ArrowDown) climbInput -= 1;
+
+        this.player.forwardSpeed = Math.min(76, 54 + this.elapsedTime * 0.28);
+
+        const targetRoll = -turnInput * 0.58;
+        const targetYaw = -turnInput * 0.26;
+        const targetPitch = climbInput * 0.32;
+
+        this.player.roll += (targetRoll - this.player.roll) * Math.min(1, dt * 8);
+        this.player.yaw += (targetYaw - this.player.yaw) * Math.min(1, dt * 7);
+        this.player.pitch += (targetPitch - this.player.pitch) * Math.min(1, dt * 8);
+
+        this.player.pos.x += turnInput * this.player.lateralSpeed * dt;
+        this.player.pos.y += climbInput * this.player.verticalSpeed * dt;
+        this.player.pos.z -= this.player.forwardSpeed * dt;
+
+        // 左右の透明な壁による制限（機体半径分を考慮して内側で止める・わずかに弾く）
+        const maxPlayerX = this.wallLimitX - this.player.radius * 1.4;
+        if (this.player.pos.x < -maxPlayerX) {
+          this.player.pos.x = -maxPlayerX + 0.35;
+          this.player.roll = -0.35;
+          if (this.wallBounceCooldown <= 0) {
+            this.wallBounceCooldown = 0.25;
+            this.sound.playWallBump();
+            this.spawnSmokeTrail(new THREE.Vector3(-this.wallLimitX + 0.5, this.player.pos.y, this.player.pos.z), true);
+          }
+        } else if (this.player.pos.x > maxPlayerX) {
+          this.player.pos.x = maxPlayerX - 0.35;
+          this.player.roll = 0.35;
+          if (this.wallBounceCooldown <= 0) {
+            this.wallBounceCooldown = 0.25;
+            this.sound.playWallBump();
+            this.spawnSmokeTrail(new THREE.Vector3(this.wallLimitX - 0.5, this.player.pos.y, this.player.pos.z), true);
+          }
+        }
+
+        if (this.player.pos.y < 1.35) {
+          this.player.pos.y = 1.35;
+          if (Math.random() < 0.45) {
+            this.spawnSmokeTrail(
+              new THREE.Vector3(this.player.pos.x, 0.4, this.player.pos.z + 1.5),
+              true
+            );
+          }
+        } else if (this.player.pos.y > 24) {
+          this.player.pos.y = 24;
+        }
+
+        this.escapedDistance = Math.max(0, this.startZ - this.player.pos.z);
+
+        this.playerMesh.position.copy(this.player.pos);
+        this.playerMesh.rotation.set(this.player.pitch, this.player.yaw, this.player.roll);
+        this.playerMesh.userData.propellers.forEach(p => {
+          p.rotation.z += dt * 45;
+        });
+
+        const boost = Math.abs(turnInput) * 0.4 + (climbInput > 0 ? 0.5 : 0);
+        this.sound.setEngineActive(true, boost);
+
+        for (const obs of this.obstacles) {
+          if (this.checkObstacleCollision(this.player.pos, this.player.radius * 0.78, obs)) {
+            this.triggerGameOver('障害物に激突しました！');
+            return;
+          }
+        }
+      }
+
+      updatePursuers(dt) {
+        const targetMaxPursuers = Math.min(7, 2 + Math.floor(this.elapsedTime / 11));
+        this.spawnTimer += dt;
+
+        if (this.pursuers.length < targetMaxPursuers && this.spawnTimer >= 3.2) {
+          this.spawnTimer = 0;
+          this.spawnPursuer(30 + Math.random() * 10);
+        }
+
+        const maxPursuerX = this.wallLimitX - this.player.radius * 1.4;
+
+        for (let i = this.pursuers.length - 1; i >= 0; i--) {
+          const p = this.pursuers[i];
+          p.wobblePhase += dt * 3.2;
+
+          const desiredZ = this.player.pos.z + 14 + (i % 3) * 3.2;
+          const zDiff = desiredZ - p.pos.z;
+          const forwardVel = this.player.forwardSpeed - zDiff * 2.4;
+          p.pos.z -= forwardVel * dt;
+
+          const targetX = THREE.MathUtils.clamp(
+            this.player.pos.x + Math.sin(p.wobblePhase) * 3.5 * p.dodgeBias,
+            -maxPursuerX,
+            maxPursuerX
+          );
+          const targetY = Math.max(2.0, this.player.pos.y + Math.cos(p.wobblePhase * 0.8) * 1.4);
+
+          const dx = targetX - p.pos.x;
+          const dy = targetY - p.pos.y;
+
+          let avoidX = 0;
+          for (const obs of this.obstacles) {
+            const dz = p.pos.z - obs.pos.z;
+            if (dz > 0 && dz < 22) {
+              const distX = p.pos.x - obs.pos.x;
+              if (Math.abs(distX) < obs.radius + 3.2 && p.pos.y < obs.maxY) {
+                avoidX += (distX >= 0 ? 1 : -1) * 14;
+              }
+            }
+          }
+
+          const moveX = THREE.MathUtils.clamp(dx * 1.85 + avoidX, -28, 28);
+          const moveY = THREE.MathUtils.clamp(dy * 2.2, -16, 16);
+
+          p.pos.x = THREE.MathUtils.clamp(p.pos.x + moveX * dt, -maxPursuerX, maxPursuerX);
+          p.pos.y += moveY * dt;
+
+          p.mesh.rotation.z = THREE.MathUtils.lerp(p.mesh.rotation.z, -moveX * 0.025, dt * 6);
+          p.mesh.rotation.x = THREE.MathUtils.lerp(p.mesh.rotation.x, moveY * 0.02, dt * 6);
+          p.mesh.userData.propellers.forEach(prop => {
+            prop.rotation.z += dt * 48;
+          });
+
+          let hitObstacle = false;
+          for (const obs of this.obstacles) {
+            if (this.checkObstacleCollision(p.pos, p.radius, obs)) {
+              hitObstacle = true;
+              break;
+            }
+          }
+
+          if (hitObstacle) {
+            this.spawnExplosion(p.pos, 0xef4444, true);
+            this.scene.remove(p.mesh);
+            this.pursuers.splice(i, 1);
+            this.destroyedPursuers += 1;
+            continue;
+          }
+
+          if (p.pos.z > this.player.pos.z + 8) {
+            p.fireCooldown -= dt;
+            if (p.fireCooldown <= 0) {
+              if (this.missiles.length < 3) {
+                this.fireMissile(p);
+              }
+              p.fireCooldown = Math.max(2.4, 4.6 - this.elapsedTime * 0.03) + Math.random() * 2.0;
+            }
+          }
+        }
+      }
+
+      updateMissiles(dt) {
+        let activeThreat = false;
+
+        for (let i = this.missiles.length - 1; i >= 0; i--) {
+          const m = this.missiles[i];
+          m.life -= dt;
+          m.smokeTimer += dt;
+
+          if (m.pos.z > this.player.pos.z + 3) {
+            const toPlayer = new THREE.Vector3().subVectors(this.player.pos, m.pos).normalize();
+            m.dir.lerp(toPlayer, dt * 1.45).normalize();
+            activeThreat = true;
+          }
+
+          m.pos.addScaledVector(m.dir, m.speed * dt);
+          m.mesh.lookAt(m.pos.clone().add(m.dir));
+
+          if (m.smokeTimer >= 0.035) {
+            m.smokeTimer = 0;
+            this.spawnSmokeTrail(m.pos, false);
+          }
+
+          let hitObstacle = false;
+          for (const obs of this.obstacles) {
+            if (this.checkObstacleCollision(m.pos, m.radius, obs)) {
+              hitObstacle = true;
+              break;
+            }
+          }
+
+          if (hitObstacle) {
+            this.spawnExplosion(m.pos, 0xfacc15, false);
+            this.scene.remove(m.mesh);
+            this.missiles.splice(i, 1);
+            continue;
+          }
+
+          const distToPlayer = m.pos.distanceTo(this.player.pos);
+          if (distToPlayer < this.player.radius + m.radius) {
+            this.scene.remove(m.mesh);
+            this.missiles.splice(i, 1);
+            this.triggerGameOver('追手のミサイルが直撃しました！');
+            return;
+          }
+
+          if (m.life <= 0 || m.pos.z < this.player.pos.z - 55) {
+            this.scene.remove(m.mesh);
+            this.missiles.splice(i, 1);
+          }
+        }
+
+        if (activeThreat && this.state === 'PLAYING') {
+          this.missileWarningEl.classList.remove('hidden');
+        } else {
+          this.missileWarningEl.classList.add('hidden');
+        }
+      }
+
+      checkObstacleCollision(pos, entityRadius, obs) {
+        if (pos.y - entityRadius > obs.maxY || pos.y + entityRadius < obs.minY) {
+          return false;
+        }
+        const dx = pos.x - obs.pos.x;
+        const dz = pos.z - obs.pos.z;
+        const distSq = dx * dx + dz * dz;
+        const hitDist = entityRadius + obs.radius;
+        return distSq < hitDist * hitDist;
+      }
+
+      updateEnvironmentAndObstacles() {
+        this.waterMesh.position.x = 0;
+        this.waterMesh.position.z = this.player.pos.z - 200;
+
+        this.gridHelper.position.x = 0;
+        this.gridHelper.position.z = Math.floor(this.player.pos.z / 20) * 20 - 200;
+
+        // 左右の透明な壁と境界ラインをプレイヤーのZ進行に合わせて追従させる
+        const wallCenterZ = this.player.pos.z - 200;
+        this.leftWallMesh.position.z = wallCenterZ;
+        this.rightWallMesh.position.z = wallCenterZ;
+        this.leftLineMesh.position.z = wallCenterZ;
+        this.rightLineMesh.position.z = wallCenterZ;
+
+        // 壁に近づいた時にほんのり視認性を上げる
+        const distToWall = this.wallLimitX - Math.abs(this.player.pos.x);
+        const proximityBoost = distToWall < 12 ? ((12 - distToWall) / 12) * 0.14 : 0;
+        this.wallMat.opacity = 0.07 + proximityBoost;
+
+        this.dirLight.position.set(this.player.pos.x + 60, 110, this.player.pos.z + 40);
+        this.dirLight.target.position.copy(this.player.pos);
+
+        for (const cloud of this.clouds) {
+          if (cloud.position.z > this.player.pos.z + 70) {
+            cloud.position.z = this.player.pos.z - 460 - Math.random() * 80;
+            cloud.position.x = (Math.random() - 0.5) * 420;
+          }
+        }
+
+        let minZ = this.player.pos.z;
+        for (let i = this.obstacles.length - 1; i >= 0; i--) {
+          const obs = this.obstacles[i];
+          if (obs.pos.z < minZ) minZ = obs.pos.z;
+
+          if (obs.pos.z > this.player.pos.z + 65) {
+            this.scene.remove(obs.mesh);
+            this.obstacles.splice(i, 1);
+          }
+        }
+
+        while (minZ > this.player.pos.z - 490) {
+          minZ -= Math.max(25, 35 - this.elapsedTime * 0.08);
+          this.spawnObstacleRow(minZ);
+        }
+      }
+
+      updateParticles(dt) {
+        for (let i = this.particles.length - 1; i >= 0; i--) {
+          const pt = this.particles[i];
+          pt.life -= dt;
+
+          if (pt.isFlash) {
+            const scale = 1 + (1 - pt.life / pt.maxLife) * 2.5;
+            pt.mesh.scale.setScalar(scale);
+            pt.mesh.material.opacity = Math.max(0, pt.life / pt.maxLife);
+          } else if (pt.isSmoke) {
+            pt.mesh.position.addScaledVector(pt.vel, dt);
+            pt.mesh.scale.addScalar(dt * 2.4);
+            pt.mesh.material.opacity = Math.max(0, (pt.life / pt.maxLife) * 0.5);
+          } else {
+            pt.vel.y -= (pt.gravity || 20) * dt;
+            pt.mesh.position.addScaledVector(pt.vel, dt);
+            pt.mesh.rotation.x += pt.rotVel.x * dt;
+            pt.mesh.rotation.y += pt.rotVel.y * dt;
+            pt.mesh.rotation.z += pt.rotVel.z * dt;
+
+            if (pt.mesh.position.y <= 0.2) {
+              pt.life = 0;
+            }
+          }
+
+          if (pt.life <= 0) {
+            this.scene.remove(pt.mesh);
+            this.particles.splice(i, 1);
+          }
+        }
+      }
+
+      updateCamera(dt) {
+        const targetCamX = this.player.pos.x * 0.88;
+        const targetCamY = this.player.pos.y + 8.6;
+        const targetCamZ = this.player.pos.z + 24.5;
+
+        const lerpFactor = Math.min(1, dt * 7.5);
+        this.camera.position.x = THREE.MathUtils.lerp(this.camera.position.x, targetCamX, lerpFactor);
+        this.camera.position.y = THREE.MathUtils.lerp(this.camera.position.y, targetCamY, lerpFactor);
+        this.camera.position.z = THREE.MathUtils.lerp(this.camera.position.z, targetCamZ, lerpFactor);
+
+        if (this.shakeIntensity > 0) {
+          this.camera.position.x += (Math.random() - 0.5) * this.shakeIntensity;
+          this.camera.position.y += (Math.random() - 0.5) * this.shakeIntensity;
+          this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 2.8);
+        }
+
+        const lookAtTarget = new THREE.Vector3(
+          this.player.pos.x,
+          this.player.pos.y + 0.8,
+          this.player.pos.z - 18
+        );
+        this.camera.lookAt(lookAtTarget);
+      }
+
+      updateHUD() {
+        this.distanceDisplayEl.textContent = Math.floor(this.escapedDistance).toLocaleString();
+        this.pursuerCountEl.textContent = this.pursuers.length;
+        this.destroyedCountEl.textContent = this.destroyedPursuers;
+      }
+
+      setupEvents() {
+        window.addEventListener('keydown', (e) => {
+          if (e.key in this.keys) {
+            e.preventDefault();
+            this.keys[e.key] = true;
+          }
+          if ((e.key === 'Enter' || e.key === ' ') && this.state !== 'PLAYING') {
+            this.startGame();
+          }
+        });
+
+        window.addEventListener('keyup', (e) => {
+          if (e.key in this.keys) {
+            e.preventDefault();
+            this.keys[e.key] = false;
+          }
+        });
+
+        document.getElementById('start-btn').addEventListener('click', () => this.startGame());
+        document.getElementById('retry-btn').addEventListener('click', () => this.startGame());
+
+        document.getElementById('mute-btn').addEventListener('click', () => {
+          this.sound.init();
+          const muted = this.sound.toggleMute();
+          document.getElementById('icon-sound-on').classList.toggle('hidden', muted);
+          document.getElementById('icon-sound-off').classList.toggle('hidden', !muted);
+        });
+
+        const bindTouch = (id, keyName) => {
+          const btn = document.getElementById(id);
+          const press = (e) => {
+            e.preventDefault();
+            this.keys[keyName] = true;
+            btn.classList.add('active');
+          };
+          const release = (e) => {
+            e.preventDefault();
+            this.keys[keyName] = false;
+            btn.classList.remove('active');
+          };
+          btn.addEventListener('touchstart', press, { passive: false });
+          btn.addEventListener('touchend', release, { passive: false });
+          btn.addEventListener('touchcancel', release, { passive: false });
+          btn.addEventListener('mousedown', press);
+          btn.addEventListener('mouseup', release);
+          btn.addEventListener('mouseleave', release);
+        };
+
+        bindTouch('btn-left', 'ArrowLeft');
+        bindTouch('btn-right', 'ArrowRight');
+        bindTouch('btn-up', 'ArrowUp');
+        bindTouch('btn-down', 'ArrowDown');
+
+        window.addEventListener('resize', () => {
+          this.camera.aspect = window.innerWidth / window.innerHeight;
+          this.camera.updateProjectionMatrix();
+          this.renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+      }
+
+      animate(now) {
+        requestAnimationFrame((t) => this.animate(t));
+
+        if (!this.lastTime) this.lastTime = now;
+        const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+        this.lastTime = now;
+
+        if (this.state === 'PLAYING') {
+          this.elapsedTime += dt;
+          this.updatePlayer(dt);
+          if (this.state === 'PLAYING') {
+            this.updatePursuers(dt);
+            this.updateMissiles(dt);
+            this.updateEnvironmentAndObstacles();
+            this.updateHUD();
+          }
+        } else if (this.state === 'START') {
+          const t = now * 0.002;
+          this.playerMesh.position.y = 5.5 + Math.sin(t) * 0.35;
+          this.playerMesh.rotation.z = Math.cos(t * 0.7) * 0.06;
+          this.playerMesh.userData.propellers.forEach(p => { p.rotation.z += dt * 35; });
+          this.pursuers.forEach((p, idx) => {
+            p.mesh.position.y = 5.5 + Math.sin(t + idx) * 0.4;
+            p.mesh.userData.propellers.forEach(prop => { prop.rotation.z += dt * 35; });
+          });
+        }
+
+        this.updateParticles(dt);
+        this.updateCamera(dt);
+        this.renderer.render(this.scene, this.camera);
+      }
+    }
+
+    window.onload = function () {
+      const game = new FlyingBoatEscapeGame();
+      requestAnimationFrame((t) => game.animate(t));
+    };
+  </script>
+</body>
+</html>
