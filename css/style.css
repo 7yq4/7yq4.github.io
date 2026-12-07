@@ -14,11 +14,15 @@ h2 {
     background-color: #DFF7FF;
     padding-left: 15px;
     font-size: 28px;
+    padding-top: 15px;
+    padding-bottom: 15px;
+    color: #4A4A4A;
+    border-bottom: 2px solid #B0B0B0;
 }
 
 h3 {
     position: relative;
-    font-size: 1.15rem;
+    font-size: 22px;
     font-weight: 700;
     color: #1f2937;
     padding-bottom: 8px;
