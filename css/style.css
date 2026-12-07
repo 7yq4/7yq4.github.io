@@ -11,13 +11,8 @@ body {
 
 h2 {
     border-left: 5px solid #1D79DE;
-    background-color: #DFF7FF;
     padding-left: 15px;
     font-size: 28px;
-    padding-top: 15px;
-    padding-bottom: 15px;
-    color: #4A4A4A;
-    border-bottom: 2px solid #B0B0B0;
 }
 
 h3 {
