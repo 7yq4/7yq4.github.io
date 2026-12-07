@@ -43,6 +43,7 @@
     text-align: center;
     font-size: 22px;
     padding: 45px 45px;
+    background-size: 100% auto;
     background-repeat: no-repeat;
     background-position: center;
     display: block;
@@ -79,6 +80,10 @@
     .sidebar {
         width: 80%;
         margin: 16px;
+    }
+
+    .banner1 {
+        background-size:none;
     }
 
 }
