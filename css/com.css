@@ -3,16 +3,23 @@
     padding: 20px 40px;
     display: flex;
     justify-content: space-between;
+    margin: 0;
+    padding: 0;
 }
 
 .nav ul{
     display: flex;
+    gap: 10px !important;
     list-style: none;
-    justify-content: space-around;
+    padding: 0;
+}
+
+.nav a {
+    white-space: nowrap;
 }
 
 .nav {
-    width: 28%;
+    width: auto;
 }
 
 .header2 {
