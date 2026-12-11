@@ -36,17 +36,7 @@ h3::after {
 }
 
 a {
-    text-decoration: none;
-    color: #0000ff;
-}
-
-a:hover {
-    text-decoration: underline;
-    color: #ff0000;
-}
-
-a:visited {
-    color: blueviolet;
+    color: #000;
 }
 
 h1 {
